@@ -1,50 +1,34 @@
 #include "PopulationService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <time.h>
+
+#include "HttpService.h"
+#include "LogService.h"
 
 PopulationService::PopulationService() {}
 
 bool PopulationService::fetchIndicator(String countryCode, String indicator, long long &valInt, double &valFloat, int &year) {
-    HTTPClient http;
     String url = String(POPULATION_API_BASE) + countryCode + "/indicator/" + indicator + "?format=json&mrnev=1";
-    
-    Serial.println("PopulationService: Fetching data from World Bank -> " + url);
-    http.setReuse(false);
-    http.begin(url);
-    http.setConnectTimeout(5000); 
-    http.setTimeout(5000);
-    
-    int httpCode = http.GET();
-    bool success = false;
-    
-    if (httpCode == 200) {
-        String payload = http.getString();
-        DynamicJsonDocument doc(2048);
-        DeserializationError error = deserializeJson(doc, payload);
-        
-        if (!error && doc[1].is<JsonArray>()) {
-            JsonObject dataObj = doc[1][0];
-            if (!dataObj["value"].isNull()) {
-                if (indicator == "SP.POP.TOTL") {
-                    valInt = dataObj["value"].as<long long>();
-                } else {
-                    valFloat = dataObj["value"].as<double>();
-                }
-                year = dataObj["date"].as<int>();
-                success = true;
-            }
-        } else {
-            Serial.printf("PopulationService: JSON parsing failed: %s\n", error.c_str());
-        }
-    } else {
-        Serial.printf("PopulationService: API failed, HTTP Code: %d\n", httpCode);
+
+    DynamicJsonDocument doc(2048);
+    if (!HttpService::getJson(TAG, HttpRequest(url), doc)) return false;
+
+    JsonObject dataObj = doc[1][0];
+    if (dataObj.isNull() || dataObj["value"].isNull()) {
+        LogService::failed(TAG, "response has no value for %s / %s", countryCode.c_str(), indicator.c_str());
+        return false;
     }
-    
-    http.end();
-    return success;
+
+    if (indicator == "SP.POP.TOTL") {
+        valInt = dataObj["value"].as<long long>();
+    } else {
+        valFloat = dataObj["value"].as<double>();
+    }
+    year = dataObj["date"].as<int>();
+    return true;
 }
+
 
 bool PopulationService::fetchPopulation(const Config& config, PopulationData& data) {
     bool anySuccess = false;
@@ -81,11 +65,11 @@ bool PopulationService::fetchPopulation(const Config& config, PopulationData& da
         localtime_r(&now, &timeinfo);
         data.last_fetch_yday = timeinfo.tm_yday;
         
-        Serial.printf("PopulationService: Success! World: %lld (%.2f%%) Country: %lld (%.2f%%)\n", 
-            data.world_pop_base, data.world_growth, data.country_pop_base, data.country_growth);
+        LogService::ok(TAG, "World: %lld (%.2f%%), Country: %lld (%.2f%%)", data.world_pop_base, data.world_growth, data.country_pop_base, data.country_growth);
         return true;
     }
-    
+
+    LogService::failed(TAG, "no population data received");
     return false;
 }
 

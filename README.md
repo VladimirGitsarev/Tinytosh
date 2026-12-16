@@ -54,9 +54,11 @@
 * **🔀 Drag & Drop Reordering:** Fully customize your display sequence. Grab and drag screens to change their order. The configuration UI dynamically rearranges itself to match your custom layout perfectly.
 * **👆 Button Controls:** Supports an optional TTP223 touch sensor *or* a physical momentary switch — just pick which one you wired in Hardware Setup. **Single Tap** to advance to the next screen (or wake the display), **Double Tap** to jump back to the previous one, and **Long Press** to lock/unlock auto-rotation to keep your favorite screen visible indefinitely.
 * **👻 Smart Auto-Hide:** PC Monitor and PC Media screens can intelligently hide themselves and skip rotation when your PC is off, disconnected, or no media is playing.
+* **🟢 API Status & Auto-Retry:** Live status badges in the Web Panel and PC app: green when OK, amber while retrying, red with the exact error. Failed fetches retry after 1, 2, 4… minutes, falling back to "No Data" only after 3 failures in a row.
+* **📜 Device Logs:** Watch the device's live logs right in the Web Panel (or in the PC app over USB or Wi-Fi) to see every API request, response time, and error as it happens.
 * **⏱️ Custom Data Sync Intervals:** Override the global refresh rate on a per-screen basis. Set Weather, Air Quality, Stocks, Crypto, or Currency to sync more (or less) often than the rest of your dashboard.
 * **🌙 Night Mode & Power Saving:** Set a quiet schedule to minimize sleep distractions. Choose between *Dim Display*, *Turn Display Off*, or *Dim then Turn Off* (featuring an extra time picker for gradual dimming). Features "Smart Latching" (waits for the primary screen before sleeping), 10x slower background API fetching to save power, and a temporary 30-second wake feature via the physical button.
-* **🆓 Zero Config APIs:** Uses free public APIs. No API keys required.
+* **🆓 Zero Config APIs:** Uses free public APIs. No API keys required. Free APIs can change, add rate limits, or shut down without notice — check the **[Live API Status](https://vladimirgitsarev.github.io/Tinytosh/)** on the project page to see if they're all up right now.
 * **🔒 Privacy First:** No accounts, no cloud tracking. Everything runs locally on the ESP32.
 
 ![Interface Demo](img/web_panel_demo.gif)
@@ -73,7 +75,9 @@ For developers, makers, and the curious, here is how the magic happens. The proj
 The firmware is designed to be **non-blocking** and **modular**.
 * **🧱 Service-Oriented Architecture:** Firmware logic is split into focused, single-responsibility services (`DisplayService`, `TimeService`, `DataSyncService`, `HardwareService`, `NightModeService`, and more) instead of one monolithic sketch — keeping the codebase easy to read, extend, and hack on.
 * **⚡ Async RTOS:** Employs background FreeRTOS tasks to fetch API data asynchronously. The display and animations stay buttery smooth at 60fps without ever freezing to download data.
-* **⏱️ Granular Data Scheduling:** A dedicated `DataSyncService` tracks fetch timing independently per screen, so Weather, AQI, Stocks, Crypto, and Currency can each sync on their own custom interval instead of a single global timer.
+* **⏱️ Granular Data Scheduling:** `DataSyncService` tracks timing, failures, and errors per screen, so each screen syncs on its own interval.
+* **🌐 Unified HTTP & Logging:** All requests go through a shared `HttpService` (timeouts, TLS, streaming JSON, readable errors), and all logs through `LogService`, streamable to the Web Panel and PC app.
+* **🔁 Failure Handling & Retries:** Failed fetches retry with exponential backoff, capped at the screen's sync interval. The last data stays up to 3 failures in a row, then the screen shows "No Data" until the API recovers.
 * **🔄 Universal Config Sync:** The device uses a unified JSON configuration payload, allowing it to instantly accept and apply settings over the local Web Server or via the PC Serial/USB connection.
 * **🌐 mDNS Support:** Easily access the device's Web Panel without memorizing IPs using its unique local domain (e.g., `http://tinytosh-ab12.local`).
 * **🔐 Hardware Pairing Lock:** Telemetry streams are protected. Tinytosh securely pairs to the active PC to ensure multiple computers on the same network don't fight over the display.
@@ -157,6 +161,7 @@ To display PC statistics (CPU/RAM/Net) and manage device settings, the ESP32 use
 * **Cross-Platform:** Runs on Windows, macOS, and Linux from a single codebase.
 * **Dynamic UI Rendering:** The PC app dashboard physically mirrors your device! Configuration panels automatically reorder themselves in real-time to match the exact screen sequence you set on your Tinytosh.
 * **Wireless Telemetry (mDNS):** The PC app automatically discovers Tinytosh devices on your local network. You can broadcast your PC's hardware stats completely wirelessly!
+* **Live Device Logs & API Status:** Stream the device's logs into the app over USB or Wi-Fi, and see the same per-screen API status badges as the Web Panel.
 * **Smart Connection Fallback:** The app constantly monitors your hardware and instantly prioritizes a wired USB connection for maximum stability. Yank the USB cable? The app instantly and silently falls back to Wi-Fi to keep the data flowing with zero hesitation.
 * **Native Telemetry:** Fetches system stats directly from the OS kernel—no third-party bloatware (like AIDA64) required.
 
@@ -216,7 +221,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 * Daylight data provided by [Sunrise-Sunset](https://sunrise-sunset.org/).
 * Moon Phase data provided by [US Naval Observatory](https://aa.usno.navy.mil/).
 * ISS position data provided by [Where the ISS at?](https://wheretheiss.at/).
-* Flight data provided by [adsb.lol](https://adsb.lol/), aircraft details by [adsbdb](https://www.adsbdb.com/).
+* Flight data provided by [adsb.fi](https://adsb.fi/), routes by [adsb.lol](https://adsb.lol/), aircraft details by [adsbdb](https://www.adsbdb.com/).
 * Population data provided by [The World Bank](https://data.worldbank.org/).
 * Stock data provided by [Yahoo Finance](https://finance.yahoo.com/).
 * Crypto data provided by [CoinLore](https://www.coinlore.com/cryptocurrency-data-api).
@@ -228,6 +233,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 | Version | Date | Key Changes |
 | :--- | :--- | :--- |
+| **v1.1.6** | *Dec 2026* | 🩺 **API Health & Reliability Update:** 🛩️ Flight Radar moved to **adsb.fi**. 🔁 Added **auto-retry** for failed API requests. 🟢 Added **API Status** badges to the Web Panel and PC app. 📜 Added **Device Logs** to the Web Panel and PC app. 🟢 Added a connection status badge to the PC app tray icon. |
 | **v1.1.5** | *Oct 2026* | 🛰️ Added **ISS Tracker** screen with live Map and minimalistic Text modes. 🔌 Improved PC app connectivity (smarter USB/Wi-Fi switching and recovery). 🐛 Small fixes and improvements. |
 | **v1.1.4** | *Oct 2026* | 🛩️ Added **Flight Radar** screen: live multi-aircraft radar view or a dedicated Closest Aircraft dashboard, with configurable search radius, Aviation/Metric units, and per-badge Primary/Secondary info. 🌤️🍃 **Weather & Air Quality Overhaul:** replaced the single "Hide Top Bar" toggle with a "With/No Header" layout choice and up to 3 or 6 selectable extra readings. 🔘 Added a **Switch Button** hardware option alongside the Touch Sensor. 🕹️ Added the **Tinytosh Simulator** — a browser-based Wokwi build you can try with zero hardware. |
 | **v1.1.3** | *Sep 2026* | ⏱️ Added **Custom Data Sync Intervals** for Weather, AQI, Stocks, Crypto, and Currency — override the global refresh rate independently per screen. 👆👆 Added **Double-Click Navigation**: single tap moves to the next screen, double tap now jumps back to the previous one. ⚙️ Internal firmware refactor for cleaner, more maintainable code. |

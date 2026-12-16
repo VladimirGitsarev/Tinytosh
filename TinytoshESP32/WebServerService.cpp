@@ -5,6 +5,7 @@
 
 #include "IssService.h"
 #include "JsonSerializer.h"
+#include "LogService.h"
 #include "PcMonitorService.h"
 #include "TimeService.h"
 #include "WeatherService.h"
@@ -23,15 +24,16 @@ void WebServerService::begin() {
   server.on("/update", HTTP_GET, [this](){ this->handleUpdate(); }); 
   server.on("/pc-stats", HTTP_POST, [this](){ this->handlePcStats(); });
   server.on("/usb-reconnect", HTTP_POST, [this](){ this->handleUsbReconnect(); });
+  server.on("/logs", HTTP_GET, [this](){ this->handleLogs(); });
   
   server.begin();
-  Serial.println("WebServerService: HTTP Server started."); 
+  LogService::ok(TAG, "HTTP server started");
   
   String uniqueName = state->config.device_id;
 
   if (MDNS.begin(uniqueName.c_str())) {
     MDNS.addService("http", "tcp", 80);
-    Serial.printf("WebServerService: mDNS Responder Started: http://%s.local\n", uniqueName.c_str());
+    LogService::ok(TAG, "mDNS responder started: http://%s.local", uniqueName.c_str());
   }
 }
 
@@ -62,12 +64,12 @@ void WebServerService::handleRoot() {
   PcStats& pc = state->pc;
   PcMedia& media = state->media;
   
-  bool weatherValid = !isnan(weather.temp);
-  bool aqiValid = (aqi.aqi != -1);
-  bool daylightValid = daylight.sunrise_mins != -1;
-  bool moonValid = (moon.curphase != "N/A");
-  bool issValid = IssService::isValid(state->iss);
-  bool popValid = (population.world_pop_base != -1 || population.country_pop_base != -1);
+  bool weatherValid = weather.isValid();
+  bool aqiValid = aqi.isValid();
+  bool daylightValid = daylight.isValid();
+  bool moonValid = moon.isValid();
+  bool issValid = state->iss.isValid();
+  bool popValid = population.isValid();
   bool pcValid = pc.cpu_percent > 0.1;
 
   add("<html><head><title>Tinytosh | Web Panel</title>");
@@ -131,6 +133,10 @@ void WebServerService::handleRoot() {
   add(".update-footer { text-align: center; font-size: 0.8rem; color: var(--text-muted); margin-top: 20px; font-family: var(--font-tech); }");
 
   add(".multi-row { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 12px; } .multi-row .input-wrapper { flex: 1; min-width: 0; } .multi-row .input-wrapper select { margin: 0; } .btn-remove { width: 45px !important; height: 45px !important; margin: 0 !important; padding: 0 !important; flex-shrink: 0; font-size: 1.5rem !important; display: flex; align-items: center; justify-content: center; background-color: var(--surface-active); color: var(--text-muted); border: 1px solid var(--border-subtle); box-shadow: none; font-family: var(--font-sans); font-weight: 400; } .btn-remove:hover { background-color: var(--primary-main); color: var(--text-on-primary); border-color: var(--primary-main); }");
+  add(".panel-header-flex { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; } .panel-header-flex .panel-title { margin-bottom: 0; } .panel-header-actions { display: flex; gap: 10px; }");
+  add(".btn-small { margin: 0; padding: 8px 16px; font-size: 0.85rem; width: auto; min-width: 80px; }");
+  add(".sync-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 15px; } .sync-badge { display: flex; align-items: center; gap: 8px; font-family: var(--font-tech); font-size: 0.75rem; color: var(--text-muted); } .sync-badge.error, .sync-badge.retrying { color: var(--text-main); } .sync-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-faint); } .sync-badge.ok .sync-dot { background: #3fb950; } .sync-badge.error .sync-dot { background: #f85149; } .sync-badge.retrying .sync-dot { background: #d29922; }");
+  add(".log-container { background: var(--base-bg); border: 1px solid var(--border-subtle); padding: 15px; height: 250px; overflow-y: auto; font-family: var(--font-tech); font-size: 0.8rem; color: var(--text-muted); white-space: pre-wrap; word-break: break-all; text-transform: none; line-height: 1.5; box-shadow: inset 0 4px 10px rgba(0,0,0,0.5); }");
   add("@media (max-width: 400px) { .dashboard-grid { grid-template-columns: 1fr; } #time-display { font-size: 3.5rem; } }");
   add("</style></head><body><div class='container'>");
 
@@ -152,6 +158,10 @@ void WebServerService::handleRoot() {
   add("<div class='ip-text'>IP: " + ipAddress + "</div>");
   add("<div id='pc-link-status' class='status-badge'>" + pcStatus + "</div>");
   add("</div></div>");
+
+  add("<div class='panel' id='logs-panel'><div class='panel-header-flex'><h3 class='panel-title'>Device Logs</h3>");
+  add("<div class='panel-header-actions'><button type='button' id='toggle-logs-btn' class='btn-secondary btn-small'>START</button><button type='button' id='clear-logs-btn' class='btn-secondary btn-small'>CLEAR</button></div></div>");
+  add("<div id='log-container' class='log-container hidden'></div></div>");
 
   add("<form method='get' action='/save'>");
   
@@ -220,7 +230,7 @@ void WebServerService::handleRoot() {
 
   add("<hr>");
 
-  add("<label class='checkbox-label mt-0'><input type='checkbox' id='autoDetect' name='auto_detect' value='1' " + String(config.auto_detect ? "checked" : "") + "> Detect Location Automatically (IP)</label>");
+  add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='autoDetect' name='auto_detect' value='1' " + String(config.auto_detect ? "checked" : "") + "> Detect Location Automatically (IP)</label><span class='sync-badge hidden' id='sync-badge-location'></span></div>");
   add("<p class='help-text mt-0'>Uses your IP address to determine city, coordinates, and timezone.</p>");
 
   add("<fieldset id='manualFields' class='collapsible'>");
@@ -341,7 +351,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_CALENDAR: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showCalendar' name='show_calendar' value='1' " + String(config.show_calendar ? "checked" : "") + "> Calendar Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showCalendar' name='show_calendar' value='1' " + String(config.show_calendar ? "checked" : "") + "> Calendar Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='calendarContent' class='collapsible'>");
               
               String holText = (state->calendar.count > 0) ? String(state->calendar.count) : "No holiday data";
@@ -363,7 +373,7 @@ void WebServerService::handleRoot() {
           
           case SCREEN_WEATHER: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showWeather' name='show_weather' value='1' " + String(config.show_weather ? "checked" : "") + "> Weather Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showWeather' name='show_weather' value='1' " + String(config.show_weather ? "checked" : "") + "> Weather Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='weatherContent' class='collapsible'>");
               
               if (!weatherValid) {
@@ -424,7 +434,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_AIR_QUALITY: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showAQI' name='show_aqi' value='1' " + String(config.show_aqi ? "checked" : "") + "> Air Quality Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showAQI' name='show_aqi' value='1' " + String(config.show_aqi ? "checked" : "") + "> Air Quality Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='aqiContent' class='collapsible'>");
 
               if (!aqiValid) {
@@ -489,7 +499,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_DAYLIGHT: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showDaylight' name='show_daylight' value='1' " + String(config.show_daylight ? "checked" : "") + "> Daylight Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showDaylight' name='show_daylight' value='1' " + String(config.show_daylight ? "checked" : "") + "> Daylight Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='daylightContent' class='collapsible'>");
 
               if (!daylightValid) {
@@ -512,7 +522,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_MOON: {
             add("<div class='panel' id='panel-" + String(screenId) + "'>");
-            add("<label class='checkbox-label mt-0'><input type='checkbox' id='showMoon' name='show_moon' value='1' " + String(config.show_moon ? "checked" : "") + "> Moon Screen</label>");
+            add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showMoon' name='show_moon' value='1' " + String(config.show_moon ? "checked" : "") + "> Moon Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
             add("<div id='moonContent' class='collapsible'>");
             if (!moonValid) {
               add("<div id='moon-no-data' class='no-data-tile'>  Moon data will be available after sync</div><div id='moon-grid' class='hidden'>");
@@ -533,7 +543,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_ISS: {
             add("<div class='panel' id='panel-" + String(screenId) + "'>");
-            add("<label class='checkbox-label mt-0'><input type='checkbox' id='showIss' name='show_iss' value='1' " + String(config.show_iss ? "checked" : "") + "> ISS Tracker Screen</label>");
+            add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showIss' name='show_iss' value='1' " + String(config.show_iss ? "checked" : "") + "> ISS Tracker Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
             add("<div id='issContent' class='collapsible'>");
             if (!issValid) {
               add("<div id='iss-no-data' class='no-data-tile'>🛰️ ISS data will be available after sync</div><div id='iss-grid' class='hidden'>");
@@ -570,7 +580,7 @@ void WebServerService::handleRoot() {
               bool flightValid = (config.flight_mode == "closest") ? (flight.closest.callsign.length() > 0) : (flight.aircraft_count > 0);
 
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showFlight' name='show_flight' value='1' " + String(config.show_flight ? "checked" : "") + "> Flight Radar Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showFlight' name='show_flight' value='1' " + String(config.show_flight ? "checked" : "") + "> Flight Radar Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='flightContent' class='collapsible'>");
 
               if (!flightValid) {
@@ -633,7 +643,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_POPULATION: {
             add("<div class='panel' id='panel-" + String(screenId) + "'>");
-            add("<label class='checkbox-label mt-0'><input type='checkbox' id='showPopulation' name='show_population' value='1' " + String(config.show_population ? "checked" : "") + "> Population Screen</label>");
+            add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showPopulation' name='show_population' value='1' " + String(config.show_population ? "checked" : "") + "> Population Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
             add("<div id='popContent' class='collapsible'>");
             
             if (!popValid) {
@@ -660,7 +670,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_STOCK: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showStock' name='show_stock' value='1' " + String(config.show_stock ? "checked" : "") + "> Stock Tracking Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showStock' name='show_stock' value='1' " + String(config.show_stock ? "checked" : "") + "> Stock Tracking Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='stockContent' class='collapsible'>");
               
               add("<div id='stock-no-data' class='no-data-tile'>📈 Stock data will be available after sync</div><div id='stock-grid' class='hidden'>");
@@ -683,7 +693,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_CRYPTO: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showCrypto' name='show_crypto' value='1' " + String(config.show_crypto ? "checked" : "") + "> Crypto Tracking Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showCrypto' name='show_crypto' value='1' " + String(config.show_crypto ? "checked" : "") + "> Crypto Tracking Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='cryptoContent' class='collapsible'>");
               
               add("<div id='crypto-no-data' class='no-data-tile'>💰 Crypto data will be available after sync</div><div id='crypto-grid' class='hidden'>");
@@ -706,7 +716,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_CURRENCY: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showCurrency' name='show_currency' value='1' " + String(config.show_currency ? "checked" : "") + "> Currency Exchange Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showCurrency' name='show_currency' value='1' " + String(config.show_currency ? "checked" : "") + "> Currency Exchange Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='currencyContent' class='collapsible'>");
               
               add("<div id='currency-no-data' class='no-data-tile'>💱 Currency data will be available after sync</div><div id='currency-grid' class='hidden'>");
@@ -1131,7 +1141,39 @@ void WebServerService::handleRoot() {
   add("document.querySelector('form').addEventListener('input', () => formDirty = true);");
   add("document.querySelector('form').addEventListener('change', () => formDirty = true);");
 
+  add("const SYNC_TOGGLES = { location: 'autoDetect', 1: 'showCalendar', 2: 'showWeather', 3: 'showAQI', 4: 'showDaylight', 5: 'showMoon', 6: 'showIss', 7: 'showFlight', 8: 'showPopulation', 9: 'showStock', 10: 'showCrypto', 11: 'showCurrency' };");
+  add("const SYNC_TILES = { 2: 'weather', 3: 'aqi', 4: 'daylight', 5: 'moon', 6: 'iss', 7: 'flight', 8: 'pop', 9: 'stock', 10: 'crypto', 11: 'currency' };");
+  add("let syncStatus = {}, syncReceivedAt = 0;");
+  add("function fmtAgo(s) { if (s < 60) return s + ' s'; if (s < 3600) return Math.floor(s / 60) + ' min'; return Math.floor(s / 3600) + ' h'; }");
+  add("function fmtCountdown(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }");
+  add("function renderSync() {");
+  add("  const elapsed = Math.floor((Date.now() - syncReceivedAt) / 1000);");
+  add("  Object.keys(SYNC_TOGGLES).forEach(key => {");
+  add("    const badge = document.getElementById('sync-badge-' + key);");
+  add("    const toggle = document.getElementById(SYNC_TOGGLES[key]);");
+  add("    const s = syncStatus[key];");
+  add("    const visible = !!(s && toggle && toggle.checked);");
+  add("    let text = '';");
+  add("    if (visible && s.state === 'ok') text = 'OK · ' + fmtAgo(s.ago + elapsed) + ' ago';");
+  add("    else if (visible && (s.state === 'error' || s.state === 'retrying')) {");
+  add("      text = s.error + (s.limit ? ' · ' + s.failures + '/' + s.limit + ' fails' : (s.failures > 1 ? ' · ' + s.failures + ' fails' : ''));");
+  add("      if (s.retry_in !== undefined) { const left = s.retry_in - elapsed; text += left > 0 ? ' · retry in ' + fmtCountdown(left) : ' · retrying…'; }");
+  add("    } else if (visible) text = 'Waiting for sync';");
+  add("    if (badge) {");
+  add("      badge.className = 'sync-badge ' + (visible ? s.state : 'hidden');");
+  add("      badge.innerHTML = \"<span class='sync-dot'></span>\"; badge.appendChild(document.createTextNode(text));");
+  add("    }");
+  add("    const tile = SYNC_TILES[key] ? document.getElementById(SYNC_TILES[key] + '-no-data') : null;");
+  add("    if (tile) {");
+  add("      if (tile.dataset.orig === undefined) tile.dataset.orig = tile.textContent;");
+  add("      tile.textContent = (visible && s.state === 'error') ? '⚠️ ' + text : tile.dataset.orig;");
+  add("    }");
+  add("  });");
+  add("}");
+  add("setInterval(renderSync, 1000);");
+
   add("function updateData() { fetch('/update').then(r => r.json()).then(d => {");
+  add("  syncStatus = d.sync || {}; syncReceivedAt = Date.now(); renderSync();");
   add("  const set = (id, val, html=false) => { const el = document.getElementById(id); if(el) { if(html) el.innerHTML = val; else el.innerText = val; return true; } return false; };");
   add("  const hide = (id, state) => { const el = document.getElementById(id); if(el) el.classList.toggle('hidden', state); };");
 
@@ -1388,6 +1430,39 @@ void WebServerService::handleRoot() {
 
   add("  if (st.pc && st.pc.status !== undefined) set('pc-link-status', st.pc.status);");
   add("}).catch(e => console.log('Sync error:', e)); } setInterval(updateData, 15000); updateData();");
+
+  add("let logsRunning = false, logsSince = 0, logsBoot = null, logsTimer = null, logsBusy = false;");
+  add("function appendLog(text) {");
+  add("  const c = document.getElementById('log-container'); const line = document.createElement('div');");
+  add("  line.textContent = '> ' + text; c.appendChild(line);");
+  add("  while (c.children.length > 300) c.removeChild(c.firstChild);");
+  add("}");
+  add("function pollLogs() {");
+  add("  if (!logsRunning || document.hidden || logsBusy) return;");
+  add("  logsBusy = true;");
+  add("  fetch('/logs?since=' + logsSince).then(r => r.json()).then(d => {");
+  add("    if (logsBoot !== null && d.boot !== logsBoot) { logsBoot = d.boot; logsSince = 0; appendLog('--- device restarted ---'); return; }");
+  add("    logsBoot = d.boot;");
+  add("    const c = document.getElementById('log-container');");
+  add("    const atBottom = c.scrollTop + c.clientHeight >= c.scrollHeight - 20;");
+  add("    if (d.dropped) appendLog('--- some lines were skipped ---');");
+  add("    d.lines.forEach(appendLog);");
+  add("    logsSince = d.next;");
+  add("    if (atBottom) c.scrollTop = c.scrollHeight;");
+  add("  }).catch(e => console.log('Logs error:', e)).finally(() => { logsBusy = false; });");
+  add("}");
+  add("function scheduleLogs() {");
+  add("  clearInterval(logsTimer); logsTimer = null;");
+  add("  if (logsRunning && !document.hidden) { pollLogs(); logsTimer = setInterval(pollLogs, 1500); }");
+  add("}");
+  add("document.addEventListener('visibilitychange', scheduleLogs);");
+  add("document.getElementById('toggle-logs-btn').addEventListener('click', e => {");
+  add("  logsRunning = !logsRunning;");
+  add("  e.target.innerText = logsRunning ? 'PAUSE' : 'START';");
+  add("  document.getElementById('log-container').classList.toggle('hidden', !logsRunning);");
+  add("  scheduleLogs();");
+  add("});");
+  add("document.getElementById('clear-logs-btn').addEventListener('click', () => { document.getElementById('log-container').innerHTML = ''; });");
   add("</script></div></body></html>");
 
   if (chunk.length() > 0) {
@@ -1466,4 +1541,50 @@ void WebServerService::handlePcStats() {
 void WebServerService::handleUsbReconnect() {
   server.send(HTTP_OK, "application/json", "{\"status\":\"ok\"}");
   PcMonitorService::reconnectUsb();
+}
+
+void WebServerService::handleLogs() {
+  uint32_t since = server.hasArg("since") ? strtoul(server.arg("since").c_str(), nullptr, 10) : 0;
+  LogBatch batch = LogService::getSince(since);
+
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(HTTP_OK, "application/json", "");
+
+  String chunk = "{\"boot\":" + String(batch.bootId) + ",\"next\":" + String(batch.next) +
+                 ",\"dropped\":" + String(batch.dropped ? "true" : "false") + ",\"lines\":[";
+  for (size_t i = 0; i < batch.lines.size(); i++) {
+    if (i > 0) chunk += ",";
+    chunk += "\"" + jsonEscape(batch.lines[i]) + "\"";
+    if (chunk.length() > 2048) {
+      server.sendContent(chunk);
+      chunk = "";
+    }
+  }
+  chunk += "]}";
+  server.sendContent(chunk);
+  server.sendContent("");
+}
+
+String WebServerService::jsonEscape(const String& text) {
+  String escaped;
+  escaped.reserve(text.length() + 8);
+  for (size_t i = 0; i < text.length(); i++) {
+    char c = text[i];
+    switch (c) {
+      case '"':  escaped += "\\\""; break;
+      case '\\': escaped += "\\\\"; break;
+      case '\n': escaped += "\\n"; break;
+      case '\r': escaped += "\\r"; break;
+      case '\t': escaped += "\\t"; break;
+      default:
+        if ((uint8_t)c < 0x20) {
+          char code[8];
+          snprintf(code, sizeof(code), "\\u%04x", c);
+          escaped += code;
+        } else {
+          escaped += c;
+        }
+    }
+  }
+  return escaped;
 }

@@ -19,8 +19,13 @@ public:
     void handleUpdate();
     void handlePcStats();
     void handleUsbReconnect();
+    void handleLogs();
     
 private:
+    static constexpr const char* TAG = "WebServerService";
+
+    static String jsonEscape(const String& text);
+
     static const unsigned long PC_DATA_TIMEOUT_MS = 10000;
     static const int HTTP_OK = 200;
     static const int HTTP_REDIRECT = 302;

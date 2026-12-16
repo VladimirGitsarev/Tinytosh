@@ -21,6 +21,8 @@ public:
     static int getActiveNightAction(const Config& config);
 
 private:
+    static constexpr const char* TAG = "TimeService";
+
     static constexpr const char* LOCATION_API_URL = "http://ip-api.com/json/";
     static constexpr const char* NTP_SERVER = "pool.ntp.org";
     const long  gmtOffset_sec = 0;

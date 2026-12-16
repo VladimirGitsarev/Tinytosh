@@ -139,7 +139,7 @@ struct Config {
 
   bool moon_minimal = false;
 
-  String iss_mode = "text";
+  String iss_mode = "map";
   String iss_units = "kilometers";
   int custom_iss_int_min = 1;
 
@@ -206,6 +206,8 @@ struct WeatherData {
   float pressure = 1013.0;
   float visibility = 10000.0;
   String update_time = "N/A";
+
+  bool isValid() const { return !isnan(temp) && weather_code != -1; }
 };
 
 struct AirQualityData {
@@ -221,6 +223,8 @@ struct AirQualityData {
   float uv = 3.2;
   float ch4 = 1900.0;
   String status = "Good";
+
+  bool isValid() const { return aqi != -1; }
 };
 
 struct DaylightData {
@@ -229,6 +233,8 @@ struct DaylightData {
   int noon_mins = 780;
   int length_mins = 780;
   int last_fetch_yday = 0;
+
+  bool isValid() const { return sunrise_mins != -1; }
 };
 
 struct MoonData {
@@ -237,6 +243,8 @@ struct MoonData {
   int rise_mins = 1212;
   int set_mins = 348;
   int last_fetch_yday = 0;
+
+  bool isValid() const { return fracillum != -1; }
 };
 
 struct IssData {
@@ -252,6 +260,8 @@ struct IssData {
 
   float prev_latitude = 46.52;
   long prev_timestamp = 1791600000;
+
+  bool isValid() const { return !isnan(latitude); }
 };
 
 struct PopulationData {
@@ -264,31 +274,36 @@ struct PopulationData {
   int country_year = 2023;
 
   int last_fetch_yday = 0;
+
+  bool isValid() const { return world_pop_base != -1 || country_pop_base != -1; }
 };
 
 struct StockData {
   String symbol;
   String name;
-  float price;
-  float previous_close;
-  float percent_change;
-  bool updated = false;
+  float price = NAN;
+  float previous_close = NAN;
+  float percent_change = NAN;
+
+  bool isValid() const { return !isnan(price); }
 };
 
 struct CryptoData {
   String name;
   String symbol;
-  float price_usd;
-  float percent_change_24h;
-  bool updated = false;
+  float price_usd = NAN;
+  float percent_change_24h = NAN;
+
+  bool isValid() const { return !isnan(price_usd); }
 };
 
 struct CurrencyData {
   String base;
   String target;
-  float rate;
+  float rate = NAN;
   String date;
-  bool updated = false;
+
+  bool isValid() const { return !isnan(rate); }
 };
 
 struct PcStats {
@@ -345,13 +360,15 @@ struct FlightAircraft {
 
 struct FlightData {
   FlightAircraft aircraft[MAX_RADAR_AIRCRAFT];
-  int aircraft_count = 0;
+  int aircraft_count = -1;  // -1 = no data, 0 = fetched but no aircraft in range
 
   FlightAircraft closest;
   String origin_city = "";
   String destination_city = "";
   String aircraft_manufacturer = "";
   String aircraft_type = "";
+
+  bool isValid() const { return aircraft_count >= 0; }
 };
 
 struct CountryOption {
@@ -575,25 +592,25 @@ struct AppState {
   PopulationData population;
 
   CryptoData cryptos[MAX_MULTI_ENTRIES] = {
-    {"Bitcoin", "BTC", 98765.43, 4.5, true},
-    {"Ethereum", "ETH", 3400.10, 2.1, true},
-    {"Dogecoin", "DOGE", 0.18, -1.3, true},
-    {"Solana", "SOL", 145.60, 6.7, true},
-    {"Ripple", "XRP", 0.62, 0.9, true},
+    {"Bitcoin", "BTC", 98765.43, 4.5},
+    {"Ethereum", "ETH", 3400.10, 2.1},
+    {"Dogecoin", "DOGE", 0.18, -1.3},
+    {"Solana", "SOL", 145.60, 6.7},
+    {"Ripple", "XRP", 0.62, 0.9},
   };
   CurrencyData currencies[MAX_MULTI_ENTRIES] = {
-    {"USD", "EUR", 0.92, "2026-09-11", true},
-    {"USD", "GBP", 0.78, "2026-09-11", true},
-    {"USD", "JPY", 147.50, "2026-09-11", true},
-    {"EUR", "USD", 1.09, "2026-09-11", true},
-    {"GBP", "USD", 1.28, "2026-09-11", true},
+    {"USD", "EUR", 0.92, "2026-09-11"},
+    {"USD", "GBP", 0.78, "2026-09-11"},
+    {"USD", "JPY", 147.50, "2026-09-11"},
+    {"EUR", "USD", 1.09, "2026-09-11"},
+    {"GBP", "USD", 1.28, "2026-09-11"},
   };
   StockData stocks[MAX_MULTI_ENTRIES] = {
-    {"AAPL", "Apple Inc.", 235.10, 232.32, 1.20, true},
-    {"MSFT", "Microsoft Corp.", 430.50, 428.10, 0.56, true},
-    {"GOOGL", "Alphabet Inc.", 175.20, 178.40, -1.79, true},
-    {"AMZN", "Amazon.com Inc.", 195.80, 193.00, 1.45, true},
-    {"TSLA", "Tesla Inc.", 260.00, 268.50, -3.17, true},
+    {"AAPL", "Apple Inc.", 235.10, 232.32, 1.20},
+    {"MSFT", "Microsoft Corp.", 430.50, 428.10, 0.56},
+    {"GOOGL", "Alphabet Inc.", 175.20, 178.40, -1.79},
+    {"AMZN", "Amazon.com Inc.", 195.80, 193.00, 1.45},
+    {"TSLA", "Tesla Inc.", 260.00, 268.50, -3.17},
   };
 
   PcStats pc;

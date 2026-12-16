@@ -52,6 +52,23 @@
                         ▶️ Try the Simulator
                     </a>
                 </div>
+
+                <details class="dark-mode api-monitor" open>
+                    <summary><span>📡 Live API Status <span class="api-monitor-summary" id="api-monitor-summary">Checking…</span></span></summary>
+                    <div class="assembly-container">
+                        <p class="small-desc api-monitor-intro">Tinytosh relies on free public APIs. They can change, add rate limits, or shut down without notice, and any screen that depends on them will start showing "No Data". This list checks every API right from your browser. <strong>Full request</strong> means a real request is made (with London as the location) and the response is validated. Some APIs don't allow requests from a browser, so for those we can only check that the server is <strong>reachable</strong>.</p>
+                        <div class="api-monitor-actions">
+                            <span class="small-desc">Rechecks every 5 minutes while this tab is open.</span>
+                            <button type="button" class="btn btn-small" id="api-check-all">Check all</button>
+                        </div>
+                        <div class="table-container">
+                            <table class="api-monitor-table">
+                                <thead><tr><th>Screen</th><th>API</th><th>Status</th><th></th></tr></thead>
+                                <tbody id="api-monitor-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </details>
             </header>
 
             <section>
@@ -393,6 +410,16 @@
                 </div>
 
                 <div class="feature-stack">
+
+                    <div class="feature-item global-item">
+                        <div class="feature-header">📜 Device Logs & API Status</div>
+                        <p>See what your Tinytosh is doing and spot a broken API at a glance.</p>
+                        <ul>
+                            <li><strong>Device Logs:</strong> The panel right below the header streams the device's live logs: every API request, how long it took, and the exact error if it failed. It's off by default; press <em>Start</em> to begin streaming, and it pauses automatically while the browser tab is in the background.</li>
+                            <li><strong>API Status Badges:</strong> Every screen that relies on an API (and <em>Detect Location Automatically</em>) shows a small badge next to its checkbox: a green dot with when it last updated, an amber dot while a failed fetch is being retried and the last data is still shown, or a red dot once it gives up, each with the error (e.g. <code>HTTP 429 (Too Many Requests)</code>), how many times in a row it failed, and a countdown to the next retry.</li>
+                            <li><strong>Automatic Retries:</strong> When a fetch fails, Tinytosh keeps showing the last data and retries after 1, 2, 4… minutes, never waiting longer than the screen's normal sync interval. Only after 3 failures in a row does the screen switch to "No Data", so short network hiccups go unnoticed.</li>
+                        </ul>
+                    </div>
 
                     <div class="feature-item global-item">
                         <div class="feature-header">🔌 Hardware Setup</div>
@@ -813,7 +840,7 @@
                             <strong>Radar:</strong> A scaled top-down view centered on you, with a heading arrow, badge, and label for each aircraft, and a distance scale bar along the top.<br>
                             <strong>Closest Aircraft:</strong> A large callsign and route readout alongside altitude, speed, distance, and track.
                         </p>
-                        <span class="api-tag">Source: api.adsb.lol</span>
+                        <span class="api-tag">Source: opendata.adsb.fi, api.adsb.lol (Routes), api.adsbdb.com (Aircraft Details)</span>
 
                         <details open>
                             <summary>📸 Screen Preview</summary>
@@ -1127,14 +1154,15 @@
                             <li><strong>Native Hardware & Media Monitoring:</strong> Reads system stats (CPU, RAM, Network) directly and streams your active media playback (Track, Artist, Album) — no AIDA64, HWiNFO, or third-party bloatware required.</li>
                             <li><strong>Wireless Telemetry & Auto-Connect:</strong> Automatically discovers Tinytosh devices on your network (mDNS) and connects on startup to broadcast stats via USB or completely wirelessly!</li>
                             <li><strong>Smart Connection Fallback:</strong> Prioritizes USB for stability. Yank the cable? It instantly and silently falls back to Wi-Fi.</li>
-                            <li><strong>Live USB Device Logs Terminal:</strong> Streams real-time debug logs from the ESP32 over USB, so you can watch API fetches and system status right from your desktop.</li>
+                            <li><strong>Live Device Logs Terminal:</strong> Streams real-time debug logs from the ESP32 over USB or Wi-Fi, so you can watch API fetches and system status right from your desktop.</li>
+                            <li><strong>API Status Badges:</strong> The same per-screen status badges as the Web Panel: when each API last updated, or the error and a countdown to the next retry.</li>
                             <li><strong>Hardware Pairing Lock:</strong> Tinytosh securely pairs to the active PC to ensure multiple computers don't fight over the display.</li>
                             <li><strong>Smart Auto-Hide:</strong> Automatically hides the PC Monitor, PC Media, or Bambu Printer screens from the rotation whenever there's nothing to show — no PC connected, nothing playing, or the printer offline.</li>
                             <li><strong>Unified Configuration Sync:</strong> Instant, stutter-free 2-way sync keeps your PC app and device settings always in step.</li>
                             <li><strong>Dynamic UI & Complete Control:</strong> The PC app dashboard mirrors your device! Configuration panels automatically reorder in real-time, letting you manage all settings directly from the desktop.</li>
                             <li><strong>Real-time Dashboard:</strong> See exactly what telemetry data is being sent to your device at a glance.</li>
                             <li><strong>Manual Control:</strong> Override port/IP selection and toggle data streaming instantly.</li>
-                            <li><strong>System Tray & Boot:</strong> Minimizes quietly to the background; accessible anytime via the tray icon, with an optional setting to launch automatically on login.</li>
+                            <li><strong>System Tray & Boot:</strong> Minimizes quietly to the background; accessible anytime via the tray icon, with an optional setting to launch automatically on login. A small badge on the tray icon shows the connection at a glance: green dot for USB, green ring for Wi-Fi, amber while connecting, and gray when not connected (hover it for details).</li>
                         </ul>
                     </div>
 
@@ -1231,6 +1259,7 @@
         </div>
 
         <script src="script.js"></script>
+        <script src="api-monitor.js"></script>
 
     </body>
 </html>

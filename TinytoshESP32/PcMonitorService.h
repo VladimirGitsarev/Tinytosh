@@ -12,6 +12,8 @@ public:
     static void reconnectUsb();
 
 private:
+    static constexpr const char* TAG = "PcMonitorService";
+
     static const int JSON_BUF_SIZE = 256;
     static const unsigned long DATA_TIMEOUT_MS = 3000;
     static const unsigned long WIFI_DATA_TIMEOUT_MS = 10000;

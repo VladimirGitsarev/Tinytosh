@@ -6,6 +6,7 @@ const { invoke } = window.__TAURI__.core;
 const LOCAL_TELEMETRY_INTERVAL_MS = 500;   
 const PORT_SCAN_INTERVAL_MS = 2000;        
 const HARDWARE_SYNC_INTERVAL_MS = 15000;   
+const SYNC_BADGE_TICK_MS = 1000;
 
 // Event Delays
 const INITIAL_SYNC_DELAY_MS = 2000;        
@@ -575,10 +576,7 @@ async function loadPorts() {
                 let target = statusObj.connected;
 
                 const logsPanel = document.getElementById("logs-panel");
-                if (logsPanel) {
-                    if (target.startsWith("Serial:")) logsPanel.classList.remove("hidden");
-                    else logsPanel.classList.add("hidden");
-                }
+                if (logsPanel) logsPanel.classList.remove("hidden");
                 
                 if (target.startsWith("WiFi:")) {
                     let name = target.split(" ")[1]; 
@@ -815,10 +813,46 @@ function updateLiveHeader() {
     }
 }
 
+const SYNC_TOGGLES = { location: 'autoDetect', 1: 'showCalendar', 2: 'showWeather', 3: 'showAQI', 4: 'showDaylight', 5: 'showMoon', 6: 'showIss', 7: 'showFlight', 8: 'showPopulation', 9: 'showStock', 10: 'showCrypto', 11: 'showCurrency' };
+const SYNC_TILES = { 2: 'weather', 3: 'aqi', 4: 'daylight', 5: 'moon', 6: 'iss', 7: 'flight', 8: 'pop', 9: 'stock', 10: 'crypto', 11: 'currency' };
+let syncStatus = {}, syncReceivedAt = 0;
+
+function fmtAgo(s) { if (s < 60) return s + ' s'; if (s < 3600) return Math.floor(s / 60) + ' min'; return Math.floor(s / 3600) + ' h'; }
+function fmtCountdown(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+
+function renderSync() {
+    const elapsed = Math.floor((Date.now() - syncReceivedAt) / 1000);
+    Object.keys(SYNC_TOGGLES).forEach(key => {
+        const badge = document.getElementById('sync-badge-' + key);
+        const toggle = document.getElementById(SYNC_TOGGLES[key]);
+        const s = syncStatus[key];
+        const visible = !!(s && toggle && toggle.checked);
+        let text = '';
+        if (visible && s.state === 'ok') text = 'OK · ' + fmtAgo(s.ago + elapsed) + ' ago';
+        else if (visible && (s.state === 'error' || s.state === 'retrying')) {
+            text = s.error + (s.limit ? ' · ' + s.failures + '/' + s.limit + ' fails' : (s.failures > 1 ? ' · ' + s.failures + ' fails' : ''));
+            if (s.retry_in !== undefined) { const left = s.retry_in - elapsed; text += left > 0 ? ' · retry in ' + fmtCountdown(left) : ' · retrying…'; }
+        } else if (visible) text = 'Waiting for sync';
+        if (badge) {
+            badge.className = 'sync-badge ' + (visible ? s.state : 'hidden');
+            badge.innerHTML = "<span class='sync-dot'></span>";
+            badge.appendChild(document.createTextNode(text));
+        }
+        const tile = SYNC_TILES[key] ? document.getElementById(SYNC_TILES[key] + '-no-data') : null;
+        if (tile) {
+            if (tile.dataset.orig === undefined) tile.dataset.orig = tile.textContent;
+            tile.textContent = (visible && s.state === 'error') ? '⚠️ ' + text : tile.dataset.orig;
+        }
+    });
+}
+
 async function fetchDeviceData() {
     try {
         const jsonStr = await invoke("fetch_device_data");
         const d = JSON.parse(jsonStr);
+        syncStatus = d.sync || {};
+        syncReceivedAt = Date.now();
+        renderSync();
 
         const set = (id, val, html=false) => { const el = document.getElementById(id); if(el && val !== undefined) { if(html) el.innerHTML = val; else el.innerText = val; return true; } return false; };
         const setVal = (name, val) => { const el = document.querySelector('[name="'+name+'"]'); if(el && document.activeElement !== el && val !== undefined) el.value = val; };
@@ -1212,6 +1246,8 @@ async function fetchDeviceData() {
         }
 
     } catch (e) {
+        syncStatus = {};
+        renderSync();
         let errStr = e.message || e;
         console.error("Config Sync Error:", errStr);
 
@@ -1315,6 +1351,7 @@ window.addEventListener("DOMContentLoaded", () => {
     setInterval(loadPorts, PORT_SCAN_INTERVAL_MS); 
     setInterval(updateStats, LOCAL_TELEMETRY_INTERVAL_MS); 
     setInterval(fetchDeviceData, HARDWARE_SYNC_INTERVAL_MS); 
+    setInterval(renderSync, SYNC_BADGE_TICK_MS);
     setTimeout(fetchDeviceData, INITIAL_SYNC_DELAY_MS); 
 
     ['autoDetect', 'nightMode', 'showTime', 'showCalendar', 'showWeather', 'showDaylight', 'showMoon', 'showIss', 'showFlight', 'showPopulation', 'showPc', 'showCrypto', 'showCurrency', 'showStock', 'showAQI', 'showMedia', 'showBambu', 'autoCycle', 'customWeatherSyncChk', 'customAqiSyncChk', 'customStockSyncChk', 'customCryptoSyncChk', 'customCurrencySyncChk', 'customIssSyncChk', 'customFlightSyncChk'].forEach(id => {

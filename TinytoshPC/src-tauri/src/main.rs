@@ -26,12 +26,24 @@ const LOOP_INTERVAL_MS: u64 = 1000;          // Base speed of the main backgroun
 const WIFI_THROTTLE_TICKS: i32 = 3;         // 3 ticks * 1000ms = 3 seconds. Prevents overloading the ESP32's sync web server
 const MAX_WIFI_FAILURES: i32 = 5;           // Consecutive failed HTTP requests before dropping connection and rescanning
 const HTTP_REQUEST_TIMEOUT_MS: u64 = 500;
-const PAIRED_RETRY_COOLDOWN_SEC: u64 = 15;
+const PAIRED_RETRY_COOLDOWN_SEC: u64 = 15;     // Skip auto-connecting to a device paired to another PC for this long (ESP releases pairing after 10s of silence)
 const USB_PROBE_INTERVAL_TICKS: i32 = 10;   // While on Wi-Fi, look for a Tinytosh on USB every 10 seconds and switch to it
 const USB_PROBE_TIMEOUT_TICKS: i32 = 5;     // How long a USB probe waits for the SYS_UPDATE handshake
 const USB_PROBE_RETRY_SEC: u64 = 30;        // Don't re-probe a port that didn't answer for this long
 const USB_RECONNECT_COOLDOWN_SEC: u64 = 60; // Ask a silent Tinytosh to re-connect its USB at most once a minute per port
-const ESPRESSIF_USB_VID: u16 = 0x303A;  // Skip auto-connecting to a device paired to another PC for this long (ESP releases pairing after 10s of silence)
+const ESPRESSIF_USB_VID: u16 = 0x303A;
+const WIFI_LOG_POLL_TICKS: i32 = 2;         // While logging over Wi-Fi, ask the device for new log lines every 2 seconds
+const WIFI_LOG_TIMEOUT_MS: u64 = 1500;      // A full log buffer is ~10 KB, so allow longer than the telemetry requests
+const MAX_PENDING_LOG_LINES: usize = 500;   // Log lines kept for the window until it reads them
+
+// Tray Icon Badge
+const TRAY_ID: &str = "main";
+const TRAY_BADGE_DIAMETER: f32 = 0.46;      // Badge size as a fraction of the tray icon
+const TRAY_BADGE_GAP: f32 = 0.06;           // Transparent cut-out around the badge, so it reads on any menu bar
+const TRAY_BADGE_RING: f32 = 0.11;          // Ring thickness for the hollow badges
+const TRAY_GREEN: [u8; 3] = [52, 199, 89];
+const TRAY_AMBER: [u8; 3] = [255, 159, 10];
+const TRAY_GRAY: [u8; 3] = [142, 142, 147];
 
 // Global Delays & Timeouts
 const FETCH_CONFIG_TIMEOUT_SEC: u64 = 2;    
@@ -87,6 +99,14 @@ struct BridgeStats {
     disk_percent: u64,
     #[serde(flatten)]
     media: MediaStats,
+}
+
+#[derive(serde::Deserialize)]
+struct DeviceLogBatch {
+    boot: u64,
+    next: u64,
+    dropped: bool,
+    lines: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -269,6 +289,108 @@ fn request_usb_reconnect(port_name: &str, state: &AppState, agent: &ureq::Agent,
     agent.post(&format!("http://{}/usb-reconnect", ip)).call().is_ok()
 }
 
+fn push_device_log(state: &AppState, line: String) {
+    let mut logs = state.device_logs.lock().unwrap();
+    logs.push(line);
+    if logs.len() > MAX_PENDING_LOG_LINES {
+        let excess = logs.len() - MAX_PENDING_LOG_LINES;
+        logs.drain(..excess);
+    }
+}
+
+fn poll_wifi_logs(state: &AppState, agent: &ureq::Agent, ip: &str, since: &mut u64, boot: &mut Option<u64>) {
+    let url = format!("http://{}/logs?since={}", ip, since);
+    let Ok(response) = agent.get(&url).set("Connection", "close").call() else { return; };
+    let Ok(body) = response.into_string() else { return; };
+    let Ok(batch) = serde_json::from_str::<DeviceLogBatch>(&body) else { return; };
+
+    if boot.is_some_and(|b| b != batch.boot) {
+        *boot = Some(batch.boot);
+        *since = 0;
+        push_device_log(state, "--- device restarted ---".to_string());
+        return;
+    }
+    *boot = Some(batch.boot);
+
+    if batch.dropped {
+        push_device_log(state, "--- some lines were skipped ---".to_string());
+    }
+    for line in batch.lines {
+        push_device_log(state, line);
+    }
+    *since = batch.next;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TrayStatus { Usb, Wifi, Connecting, Disconnected }
+
+const TRAY_STATUSES: [TrayStatus; 4] = [TrayStatus::Usb, TrayStatus::Wifi, TrayStatus::Connecting, TrayStatus::Disconnected];
+
+fn render_tray_icon(base: &tauri::image::Image<'_>, status: TrayStatus) -> tauri::image::Image<'static> {
+    let (width, height) = (base.width(), base.height());
+    let mut rgba = base.rgba().to_vec();
+
+    let size = width.min(height) as f32;
+    let radius = size * TRAY_BADGE_DIAMETER / 2.0;
+    let ring = (size * TRAY_BADGE_RING).max(1.5);
+    let cut_radius = radius + size * TRAY_BADGE_GAP;
+    let (cx, cy) = (width as f32 - radius, height as f32 - radius);
+
+    let (color, hollow, half_filled) = match status {
+        TrayStatus::Usb => (TRAY_GREEN, false, false),
+        TrayStatus::Wifi => (TRAY_GREEN, true, false),
+        TrayStatus::Connecting => (TRAY_AMBER, true, true),
+        TrayStatus::Disconnected => (TRAY_GRAY, true, false),
+    };
+
+    for y in 0..height {
+        for x in 0..width {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+            let i = ((y * width + x) * 4) as usize;
+
+            let keep = (dist - cut_radius).clamp(0.0, 1.0);
+            rgba[i + 3] = (rgba[i + 3] as f32 * keep) as u8;
+
+            let inside = (radius - dist + 0.5).clamp(0.0, 1.0);
+            let mut coverage = if hollow { inside * (dist - (radius - ring) + 0.5).clamp(0.0, 1.0) } else { inside };
+            if half_filled { coverage = coverage.max(inside * (cx - px + 0.5).clamp(0.0, 1.0)); }
+            if coverage <= 0.0 { continue; }
+
+            let base_alpha = rgba[i + 3] as f32 / 255.0;
+            let out_alpha = coverage + base_alpha * (1.0 - coverage);
+            for c in 0..3 {
+                let blended = color[c] as f32 * coverage + rgba[i + c] as f32 * base_alpha * (1.0 - coverage);
+                rgba[i + c] = (blended / out_alpha) as u8;
+            }
+            rgba[i + 3] = (out_alpha * 255.0) as u8;
+        }
+    }
+
+    tauri::image::Image::new_owned(rgba, width, height)
+}
+
+fn tray_tooltip(status: TrayStatus, connection: &str) -> String {
+    match status {
+        TrayStatus::Usb => format!("Tinytosh: Connected via USB ({})", connection),
+        TrayStatus::Wifi => format!("Tinytosh: Connected via Wi-Fi ({})", connection),
+        TrayStatus::Connecting if connection.is_empty() => "Tinytosh: Connecting...".to_string(),
+        TrayStatus::Connecting => format!("Tinytosh: Connecting ({})...", connection),
+        TrayStatus::Disconnected => "Tinytosh: Not connected".to_string(),
+    }
+}
+
+fn update_tray(app_handle: &tauri::AppHandle, icons: &[tauri::image::Image<'static>], status: TrayStatus, connection: &str, last: &mut Option<(TrayStatus, String)>) {
+    let tooltip = tray_tooltip(status, connection);
+    if last.as_ref() == Some(&(status, tooltip.clone())) { return; }
+    if let Some(tray) = app_handle.tray_by_id(TRAY_ID) {
+        let index = TRAY_STATUSES.iter().position(|s| *s == status).unwrap_or(0);
+        let _ = tray.set_icon(Some(icons[index].clone()));
+        let _ = tray.set_tooltip(Some(tooltip.as_str()));
+    }
+    *last = Some((status, tooltip));
+}
+
 fn show_window_safely(app_handle: &tauri::AppHandle, window: tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
     let _ = app_handle.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -328,9 +450,13 @@ fn main() {
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let show_i = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
-            let icon = app.default_window_icon().unwrap().clone();
-            
-            let _tray = TrayIconBuilder::new().icon(icon).menu(&menu)
+            let base_icon = app.default_window_icon().unwrap().clone();
+            let tray_icons: Vec<tauri::image::Image<'static>> = TRAY_STATUSES.iter().map(|s| render_tray_icon(&base_icon, *s)).collect();
+            let disconnected_index = TRAY_STATUSES.iter().position(|s| *s == TrayStatus::Disconnected).unwrap();
+
+            let _tray = TrayIconBuilder::with_id(TRAY_ID).icon(tray_icons[disconnected_index].clone())
+                .tooltip(tray_tooltip(TrayStatus::Disconnected, ""))
+                .menu(&menu)
                 .on_menu_event(|app: &tauri::AppHandle, event| {
                     match event.id().as_ref() {
                         "quit" => app.exit(0),
@@ -581,7 +707,25 @@ fn main() {
                 let mut usb_reconnect_requested: HashMap<String, Instant> = HashMap::new();
                 let mut wifi_chosen_manually = false;
 
+                let log_agent = ureq::builder()
+                    .timeout(Duration::from_millis(WIFI_LOG_TIMEOUT_MS))
+                    .build();
+                let mut wifi_log_since: u64 = 0;
+                let mut wifi_log_boot: Option<u64> = None;
+                let mut wifi_log_ticks = 0;
+                let mut last_tray: Option<(TrayStatus, String)> = None;
+
                 loop {
+                    let (tray_status, tray_connection) = match &phase {
+                        AppPhase::ConnectedUsb => (TrayStatus::Usb, state.active_port_name.lock().unwrap().replace("Serial: ", "")),
+                        AppPhase::ConnectedWifi if wifi_failures > 0 => (TrayStatus::Connecting, state.target_wifi_ip.lock().unwrap().clone()),
+                        AppPhase::ConnectedWifi => (TrayStatus::Wifi, state.active_port_name.lock().unwrap().replace("WiFi: ", "")),
+                        AppPhase::TestUsb(port_name) => (TrayStatus::Connecting, port_name.clone()),
+                        AppPhase::TestWifi(ip) => (TrayStatus::Connecting, ip.clone()),
+                        AppPhase::Idle | AppPhase::InitScan => (TrayStatus::Disconnected, String::new()),
+                    };
+                    update_tray(&app_handle, &tray_icons, tray_status, &tray_connection, &mut last_tray);
+
                     sys.refresh_cpu_usage(); 
                     sys.refresh_memory();
                     disks.refresh_list(); 
@@ -727,7 +871,7 @@ fn main() {
                                         *state.latest_config.lock().unwrap() = line[11..].to_string();
                                         handshake_success = true; 
                                     } else if !line.is_empty() && log_enabled {
-                                        state.device_logs.lock().unwrap().push(line);
+                                        push_device_log(&state, line);
                                     }
                                     *buf = buf[newline_offset + 1..].to_string();
                                 }
@@ -778,6 +922,9 @@ fn main() {
                                     *state.status_msg.lock().unwrap() = "📶 Connected via WiFi".to_string();
                                     wifi_failures = 0;
                                     test_ticks = 0; // Reset tick counter for pushing payload
+                                    wifi_log_since = 0;
+                                    wifi_log_boot = None;
+                                    wifi_log_ticks = 0;
                                     phase = AppPhase::ConnectedWifi;
                                 }
                                 Err(ureq::Error::Status(403, _)) => {
@@ -836,7 +983,7 @@ fn main() {
                                         if line.starts_with("SYS_UPDATE:") {
                                             *state.latest_config.lock().unwrap() = line[11..].to_string();
                                         } else if !line.is_empty() && log_enabled {
-                                            state.device_logs.lock().unwrap().push(line);
+                                            push_device_log(&state, line);
                                         }
                                         *buf = buf[newline_offset + 1..].to_string();
                                     }
@@ -879,6 +1026,19 @@ fn main() {
                                 test_ticks = 0;
                             } else {
                                 test_ticks += 1;
+                            }
+
+                            let log_enabled = *state.log_reading_enabled.lock().unwrap();
+                            let window_visible = app_handle.get_webview_window("main")
+                                .and_then(|w| w.is_visible().ok())
+                                .unwrap_or(false);
+                            if phase == AppPhase::ConnectedWifi && log_enabled && window_visible {
+                                wifi_log_ticks += 1;
+                                if wifi_log_ticks >= WIFI_LOG_POLL_TICKS {
+                                    let ip = state.target_wifi_ip.lock().unwrap().clone();
+                                    poll_wifi_logs(&state, &log_agent, &ip, &mut wifi_log_since, &mut wifi_log_boot);
+                                    wifi_log_ticks = 0;
+                                }
                             }
 
                             if phase == AppPhase::ConnectedWifi && !wifi_chosen_manually {

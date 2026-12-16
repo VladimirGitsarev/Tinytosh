@@ -1,52 +1,34 @@
 #include "CryptoService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
+
+#include "HttpService.h"
+#include "LogService.h"
 
 bool CryptoService::fetchPrice(int id, CryptoData &data) {
-    HTTPClient http;
-    String url = String(CRYPTO_API_URL) + "?id=" + String(id);
-    
-    Serial.println("CryptoService: Fetching crypto data from CoinLore -> " + url);
+    DynamicJsonDocument filter(256);
+    filter[0]["name"] = true;
+    filter[0]["symbol"] = true;
+    filter[0]["price_usd"] = true;
+    filter[0]["percent_change_24h"] = true;
 
-    http.setReuse(false); 
-    http.begin(url);
-    http.setConnectTimeout(5000); 
-    http.setTimeout(5000);
-    int httpCode = http.GET();
+    HttpRequest request(String(CRYPTO_API_URL) + "?id=" + String(id));
+    request.filter = &filter;
 
-    if (httpCode == 200) {
-        String payload = http.getString();
-        DynamicJsonDocument filter(256);
-        filter[0]["name"] = true;
-        filter[0]["symbol"] = true;
-        filter[0]["price_usd"] = true;
-        filter[0]["percent_change_24h"] = true;
+    DynamicJsonDocument doc(512);
+    if (!HttpService::getJson(TAG, request, doc)) return false;
 
-        DynamicJsonDocument doc(512);
-        DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
-
-        if (!error) {
-            JsonObject obj = doc[0];
-            data.name = obj["name"].as<String>();
-            data.symbol = obj["symbol"].as<String>();
-            data.price_usd = obj["price_usd"].as<float>();
-            data.percent_change_24h = obj["percent_change_24h"].as<float>();
-            data.updated = true;
-            
-            Serial.printf("CryptoService: Success! %s (%s): $%.2f (24h Change: %.2f%%)\n", 
-                          data.name.c_str(), data.symbol.c_str(), 
-                          data.price_usd, data.percent_change_24h);
-                          
-            http.end();
-            return true;
-        } else {
-            Serial.printf("CryptoService: JSON parsing failed: %s\n", error.c_str());
-        }
-    } else {
-        Serial.printf("CryptoService: API failed, HTTP Code: %d\n", httpCode);
+    JsonObject obj = doc[0];
+    if (obj.isNull() || obj["price_usd"].isNull()) {
+        LogService::failed(TAG, "response missing 'price_usd' for ticker ID %d", id);
+        return false;
     }
-    
-    http.end();
-    return false;
+
+    data.name = obj["name"].as<String>();
+    data.symbol = obj["symbol"].as<String>();
+    data.price_usd = obj["price_usd"].as<float>();
+    data.percent_change_24h = obj["percent_change_24h"].as<float>();
+
+    LogService::ok(TAG, "%s (%s): $%.2f, 24h Change: %+.2f%%", data.name.c_str(), data.symbol.c_str(), data.price_usd, data.percent_change_24h);
+    return true;
 }

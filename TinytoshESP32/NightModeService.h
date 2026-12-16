@@ -17,6 +17,8 @@ public:
     void markRedrawn();
 
 private:
+    static constexpr const char* TAG = "NightModeService";
+
     bool nightModeLatched = false;
     unsigned long lastInteractionTime = 0;
     unsigned long lastScreenUpdate = 0;

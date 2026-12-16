@@ -44,6 +44,8 @@ public:
     void setContrast(bool dim);
 
 private:
+    static constexpr const char* TAG = "DisplayService";
+
     uint8_t screenBufferOld[1024];
     uint8_t screenBufferNew[1024];
 

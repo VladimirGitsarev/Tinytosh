@@ -6,17 +6,6 @@
 const int MAX_MULTI_ENTRIES = 5;
 const int MAX_RADAR_AIRCRAFT = 6;
 
-struct FetchTrackers {
-  unsigned long lastDataUpdate = 0;
-  unsigned long lastWeatherFetch = 0;
-  unsigned long lastAqiFetch = 0;
-  unsigned long lastStockFetch = 0;
-  unsigned long lastCryptoFetch = 0;
-  unsigned long lastCurrencyFetch = 0;
-  unsigned long lastIssFetch = 0;
-  unsigned long lastFlightFetch = 0;
-};
-
 enum ScreenType {
   SCREEN_TIME,
   SCREEN_CALENDAR,
@@ -34,6 +23,21 @@ enum ScreenType {
   SCREEN_PC_MEDIA,
   SCREEN_BAMBU,
   NUM_SCREENS
+};
+
+struct FetchTracker {
+  static const size_t MAX_ERROR_CHARS = 64;
+
+  unsigned long lastAttempt = 0;
+  unsigned long lastSuccess = 0;
+  unsigned long retryDelayMs = 0;
+  uint8_t failures = 0;
+  char lastError[MAX_ERROR_CHARS] = "";
+};
+
+struct FetchTrackers {
+  FetchTracker screens[NUM_SCREENS];
+  FetchTracker location;
 };
 
 inline constexpr const char* SCREEN_NAMES[] = {
@@ -218,6 +222,8 @@ struct WeatherData {
   float pressure = NAN;
   float visibility = NAN;
   String update_time = "N/A";
+
+  bool isValid() const { return !isnan(temp) && weather_code != -1; }
 };
 
 struct AirQualityData {
@@ -233,6 +239,8 @@ struct AirQualityData {
   float uv = NAN;
   float ch4 = NAN;
   String status = "N/A";
+
+  bool isValid() const { return aqi != -1; }
 };
 
 struct DaylightData {
@@ -241,14 +249,18 @@ struct DaylightData {
   int noon_mins = -1;
   int length_mins = -1;
   int last_fetch_yday = -1;
+
+  bool isValid() const { return sunrise_mins != -1; }
 };
 
 struct MoonData {
   String curphase = "N/A";
-  int fracillum = -1; 
+  int fracillum = -1;
   int rise_mins = -1;
   int set_mins = -1;
   int last_fetch_yday = -1;
+
+  bool isValid() const { return fracillum != -1; }
 };
 
 struct IssData {
@@ -263,6 +275,8 @@ struct IssData {
   unsigned long fetched_at_ms = 0;
   float prev_latitude = NAN;
   long prev_timestamp = 0;
+
+  bool isValid() const { return !isnan(latitude); }
 };
 
 struct PopulationData {
@@ -275,31 +289,36 @@ struct PopulationData {
   int country_year = -1;
   
   int last_fetch_yday = -1;
+
+  bool isValid() const { return world_pop_base != -1 || country_pop_base != -1; }
 };
 
 struct StockData {
   String symbol;
   String name;
-  float price;
-  float previous_close;
-  float percent_change;
-  bool updated = false;
+  float price = NAN;
+  float previous_close = NAN;
+  float percent_change = NAN;
+
+  bool isValid() const { return !isnan(price); }
 };
 
 struct CryptoData {
   String name;
   String symbol;
-  float price_usd;
-  float percent_change_24h;
-  bool updated = false;
+  float price_usd = NAN;
+  float percent_change_24h = NAN;
+
+  bool isValid() const { return !isnan(price_usd); }
 };
 
 struct CurrencyData {
   String base;
   String target;
-  float rate;
+  float rate = NAN;
   String date;
-  bool updated = false;
+
+  bool isValid() const { return !isnan(rate); }
 };
 
 struct PcStats {
@@ -356,13 +375,15 @@ struct FlightAircraft {
 
 struct FlightData {
   FlightAircraft aircraft[MAX_RADAR_AIRCRAFT];
-  int aircraft_count = 0;
+  int aircraft_count = -1;  // -1 = no data, 0 = fetched but no aircraft in range
 
   FlightAircraft closest;
   String origin_city = "";
   String destination_city = "";
   String aircraft_manufacturer = "";
   String aircraft_type = "";
+
+  bool isValid() const { return aircraft_count >= 0; }
 };
 
 struct CountryOption {
@@ -604,5 +625,6 @@ struct AppState {
   PcMedia media;
   BambuData bambu;
   FlightData flight;
+  FetchTrackers sync;
 };
 #endif

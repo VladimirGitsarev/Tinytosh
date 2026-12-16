@@ -14,6 +14,8 @@ public:
     static String formatDuration(int mins);
 
 private:
+    static constexpr const char* TAG = "DaylightService";
+
     static constexpr const char* DAYLIGHT_API_BASE = "https://api.sunrise-sunset.org/json";
 
     static int parseTime(String apiTime);

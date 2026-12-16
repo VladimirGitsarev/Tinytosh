@@ -14,6 +14,7 @@
 #include "HardwareService.h"
 #include "images.h"
 #include "IssService.h"
+#include "LogService.h"
 #include "MoonService.h"
 #include "NightModeService.h"
 #include "PcMonitorService.h"
@@ -27,6 +28,7 @@
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 // Global Constants
+const char* TAG = "Tinytosh";
 const char* AP_SSID = "Tinytosh";
 const char* AP_PASS = "Tinytosh";
 const char* PREF_NAMESPACE = "tinytosh_config";
@@ -71,7 +73,7 @@ void handleScreenNavigation(bool goToPrevious) {
   bool wasScreenOff = nightModeService.wasScreenOff(activeAction);
 
   if (wasScreenOff) {
-    Serial.println("🌙 Night Mode: Waking display temporarily on Primary Screen.");
+    LogService::info(TAG, "Night mode: waking the display temporarily on the primary screen");
     displayService.jumpToFirstEnabledScreen(appState);
     displayService.setContrast(true);
   } else {
@@ -79,10 +81,10 @@ void handleScreenNavigation(bool goToPrevious) {
       displayService.setContrast(activeAction != 0);
     }
     if (goToPrevious) {
-      Serial.println("👆👆 Double Click: Switching to Previous Screen");
+      LogService::info(TAG, "Double click: switching to the previous screen");
       displayService.switchToPreviousScreen(appState);
     } else {
-      Serial.println("👆 Single Click: Switching to Next Screen");
+      LogService::info(TAG, "Single click: switching to the next screen");
       displayService.switchToNextScreen(appState);
     }
   }
@@ -103,11 +105,11 @@ void handleLongPress() {
   appState.config.screen_auto_cycle = !appState.config.screen_auto_cycle;
 
   if (appState.config.screen_auto_cycle) {
-    Serial.println("🔄 Auto Cycle: ENABLED");
+    LogService::info(TAG, "Auto cycle enabled");
     displayService.drawInfoScreen(icon_unlock, "Auto Cycle On");
     displayService.display.display();
   } else {
-    Serial.println("🔒 Auto Cycle: DISABLED (Screen Locked)");
+    LogService::info(TAG, "Auto cycle disabled (screen locked)");
     displayService.drawInfoScreen(icon_lock, "Auto Cycle Off");
     displayService.display.display();
   }
@@ -163,9 +165,7 @@ void setup() {
     String uniqueName = "tinytosh-" + mac.substring(8);
     uniqueName.toLowerCase();
 
-    Serial.println("WiFi Connected!"); 
-    Serial.print("IP Address: "); 
-    Serial.println(ipAddress);
+    LogService::ok(TAG, "WiFi connected, IP: %s, name: %s", ipAddress.c_str(), uniqueName.c_str());
 
     appState.config.device_id = uniqueName;
     appState.config.ip_address = ipAddress;
@@ -184,7 +184,7 @@ void setup() {
     updateAllData();
 
   } else {
-    Serial.println("Failed to connect and timed out. Staying in AP Mode.");
+    LogService::failed(TAG, "WiFi connection timed out, staying in AP mode");
     displayService.showOLEDStatus({"\n", "Connect Failed!", "\n", "Use Web Panel to set WiFi."}, true);
   }
 
@@ -199,7 +199,7 @@ void loop() {
   hardwareService.tick();
 
   if (pcMonitorService.handleSerial(appState)) {
-    Serial.println("Config updated via USB! Saving and applying...");
+    LogService::info(TAG, "Config updated via USB, saving and applying");
     configManager.saveConfig(appState.config);
     updateAllData();
   }
@@ -240,12 +240,12 @@ void loop() {
       displayService.display.clearDisplay();
       displayService.display.display();
       screenClearedForNight = true;
-      Serial.println("💤 Night Mode: Display turned OFF to save power. Waiting for interaction or morning.");
+      LogService::info(TAG, "Night mode: display off until interaction or morning");
     }
   } else {
     if (screenClearedForNight) {
       screenClearedForNight = false;
-      Serial.println("💡 Night Mode: Display turned back ON.");
+      LogService::info(TAG, "Night mode: display back on");
     }
 
     unsigned long refreshInterval = nightModeService.getRefreshIntervalMs(activeAction);

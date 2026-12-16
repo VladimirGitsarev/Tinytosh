@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include "LogService.h"
+
 void NightModeService::recordInteraction() {
     lastInteractionTime = millis();
     lastScreenUpdate = 0;
@@ -29,14 +31,14 @@ bool NightModeService::update(int activeAction, bool isOnFirstEnabledScreen) {
 
     if (!nightScheduleActive) {
         if (nightModeLatched) {
-            Serial.println("☀️ Morning reached: Exiting Night Mode and resuming normal operation.");
+            LogService::info(TAG, "Morning reached, exiting night mode and resuming normal operation");
             nightModeLatched = false;
             lastScreenUpdate = 0;
             justExited = true;
         }
     } else if (!nightModeLatched) {
         if (isOnFirstEnabledScreen) {
-            Serial.println("🌙 Night Mode Latched: Reached the primary screen. Applying night settings.");
+            LogService::info(TAG, "Night mode latched on the primary screen, applying night settings");
             nightModeLatched = true;
             lastScreenUpdate = 0;
             lastInteractionTime = millis() - NIGHT_WAKE_DURATION_MS;

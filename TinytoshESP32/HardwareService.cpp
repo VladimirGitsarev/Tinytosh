@@ -1,5 +1,8 @@
 #include "HardwareService.h"
+
 #include <Arduino.h>
+
+#include "LogService.h"
 
 HardwareService::HardwareService(ButtonCallback onClick, ButtonCallback onDoubleClick, ButtonCallback onLongPress)
     : onClickCb(onClick), onDoubleClickCb(onDoubleClick), onLongPressCb(onLongPress) {}
@@ -50,7 +53,7 @@ void HardwareService::begin(Config& config) {
     button.setPressTicks(500);
     button.reset();
 
-    Serial.printf("Hardware Configured: SDA=%d, SCL=%d, BUTTON=%d (%s)\n", config.sda_pin, config.scl_pin, config.button_pin, config.button_type.c_str());
+    LogService::info(TAG, "Configured: SDA=%d, SCL=%d, BUTTON=%d (%s)", config.sda_pin, config.scl_pin, config.button_pin, config.button_type.c_str());
 }
 
 void HardwareService::tick() {

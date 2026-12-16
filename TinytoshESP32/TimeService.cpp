@@ -1,53 +1,42 @@
 #include "TimeService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <time.h>
 
+#include "HttpService.h"
+#include "LogService.h"
 #include "zones.h"
 
 TimeService::TimeService() {}
 
 bool TimeService::fetchLocationData(Config& config) {
   if (!config.auto_detect) {
-    Serial.println("TimeService: Auto-detect is off. Skipping location API.");
+    LogService::info(TAG, "Auto-detect is off, skipping location lookup");
     return true;
   }
 
-  Serial.println("TimeService: Fetching location from ip-api.com -> " + String(LOCATION_API_URL));
+  HttpRequest request(LOCATION_API_URL);
 
-  HTTPClient http;
-  http.begin(LOCATION_API_URL);
-  http.setTimeout(10000); 
-  int httpCode = http.GET();
-  
-  if (httpCode == HTTP_CODE_OK) {
-    String payload = http.getString();
-    DynamicJsonDocument doc(1024);
-    DeserializationError error = deserializeJson(doc, payload);
+  DynamicJsonDocument doc(1024);
+  if (!HttpService::getJson(TAG, request, doc)) return false;
 
-    if (!error && doc["status"] == "success") {
-      config.latitude = doc["lat"].as<float>();
-      config.longitude = doc["lon"].as<float>();
-      config.timezone = doc["timezone"].as<String>();
-      config.city = doc["city"].as<String>(); 
-      config.country = doc["country"].as<String>(); 
-      config.country_code = doc["countryCode"].as<String>(); 
-      
-      Serial.printf(
-        "TimeService: Success! Location: %s, %s (%s) - Lat: %.4f, Lon: %.4f, TZ: %s\n", 
-        config.city.c_str(), config.country.c_str(), config.country_code.c_str(), config.latitude, config.longitude, config.timezone.c_str()
-      );
-      return true;
-    } else {
-      Serial.printf("TimeService: Location JSON parsing failed or status not 'success': %s\n", error.c_str()); 
-      return false;
-    }
-  } else {
-    Serial.printf("TimeService: ip-api.com HTTP failed, code: %d\n", httpCode); 
+  if (doc["status"] != "success") {
+    LogService::failed(TAG, "location lookup status '%s', message: %s", doc["status"].as<String>().c_str(), doc["message"].as<String>().c_str());
     return false;
   }
+
+  config.latitude = doc["lat"].as<float>();
+  config.longitude = doc["lon"].as<float>();
+  config.timezone = doc["timezone"].as<String>();
+  config.city = doc["city"].as<String>();
+  config.country = doc["country"].as<String>();
+  config.country_code = doc["countryCode"].as<String>();
+
+  LogService::ok(TAG, "Location: %s, %s (%s), Lat: %.4f, Lon: %.4f, TZ: %s",
+                 config.city.c_str(), config.country.c_str(), config.country_code.c_str(), config.latitude, config.longitude, config.timezone.c_str());
+  return true;
 }
+
 
 String TimeService::lookupPosixTimezone(const String& ianaTimezone) {
   String needle = "\"" + ianaTimezone + "\":";
@@ -72,13 +61,13 @@ String TimeService::lookupPosixTimezone(const String& ianaTimezone) {
 void TimeService::syncNTP(const String& ianaTimezone) {
   String posixTimezone = lookupPosixTimezone(ianaTimezone);
   
-  Serial.printf("TimeService: Configuring NTP with POSIX rule: %s\n", posixTimezone.c_str()); 
+  LogService::info(TAG, "Configuring NTP with POSIX rule: %s", posixTimezone.c_str());
   configTime(gmtOffset_sec, daylightOffset_sec, NTP_SERVER);
   
   setenv("TZ", posixTimezone.c_str(), 1); 
   tzset(); 
   
-  Serial.println("TimeService: Waiting for NTP time sync..."); 
+  LogService::info(TAG, "Waiting for NTP time sync");
   time_t now = 0;
   int retryCount = 0;
   while (now < 1672531200L && retryCount < 20) { 
@@ -94,9 +83,9 @@ void TimeService::syncNTP(const String& ianaTimezone) {
     char timeStr[64];
     strftime(timeStr, sizeof(timeStr), "%a %b %d %H:%M:%S %Y", &timeinfo);
     
-    Serial.printf("TimeService: Success! Time synced: %s\n", timeStr);
+    LogService::ok(TAG, "Time synced: %s", timeStr);
   } else {
-    Serial.println("TimeService: NTP time sync failed or timed out.");
+    LogService::failed(TAG, "NTP time sync timed out after %d attempts", retryCount);
   }
 }
 

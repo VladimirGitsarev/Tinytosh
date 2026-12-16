@@ -1,8 +1,10 @@
 #include "FlightService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <math.h>
+
+#include "HttpService.h"
+#include "LogService.h"
 
 bool FlightService::fetchFlights(const Config& config, FlightData& data) {
     if (config.flight_mode == "closest") {
@@ -12,9 +14,9 @@ bool FlightService::fetchFlights(const Config& config, FlightData& data) {
         if (!fetchNearbyAircraft(config, nearest, 1, count, totalCount)) return false;
 
         if (count == 0) {
-            Serial.println("FlightService: No airborne aircraft found nearby.");
             data.closest = FlightAircraft();
             data.aircraft_count = totalCount;
+            LogService::ok(TAG, "No airborne aircraft nearby");
             return true;
         }
 
@@ -34,6 +36,9 @@ bool FlightService::fetchFlights(const Config& config, FlightData& data) {
         data.aircraft_manufacturer = manufacturer;
         data.aircraft_type = type;
 
+        LogService::ok(TAG, "Closest: %s, %.1f km away, Route: %s, %d aircraft nearby",
+                       closest.callsign.c_str(), closest.distance_km,
+                       closest.has_route ? (closest.origin_code + " -> " + closest.destination_code).c_str() : "unknown", totalCount);
         return true;
     }
 
@@ -49,6 +54,7 @@ bool FlightService::fetchFlights(const Config& config, FlightData& data) {
     for (int i = 0; i < count; i++) data.aircraft[i] = buffer[i];
     data.aircraft_count = count;
 
+    LogService::ok(TAG, "%d aircraft in radar view", count);
     return true;
 }
 
@@ -61,25 +67,8 @@ bool FlightService::fetchNearbyAircraft(const Config& config, FlightAircraft* ou
     float cosLat = cos(radians(config.latitude));
     if (fabs(cosLat) < 0.01) cosLat = 0.01;
 
-    String url = String(ADSBLOL_BASE_URL) + "/lat/" + String(config.latitude, 4) +
+    String url = String(ADSBFI_BASE_URL) + "/lat/" + String(config.latitude, 4) +
                  "/lon/" + String(config.longitude, 4) + "/dist/" + String(config.flight_radius_nm);
-
-    Serial.println("FlightService: Fetching nearby aircraft from ADSB.lol (radius " + String(config.flight_radius_nm) + "nm) -> " + url);
-
-    HTTPClient http;
-    http.setReuse(false);
-    http.begin(url);
-    http.setUserAgent(USER_AGENT);
-    http.setConnectTimeout(HTTP_TIMEOUT_MS);
-    http.setTimeout(HTTP_TIMEOUT_MS);
-    int httpCode = http.GET();
-
-    if (httpCode != HTTP_CODE_OK) {
-        Serial.printf("FlightService: ADSB.lol request failed, code: %d\n", httpCode);
-        Serial.println("FlightService: Response body: " + http.getString());
-        http.end();
-        return false;
-    }
 
     DynamicJsonDocument filter(256);
     JsonArray acFilterArr = filter.createNestedArray("ac");
@@ -95,19 +84,19 @@ bool FlightService::fetchNearbyAircraft(const Config& config, FlightAircraft* ou
     acFilterTmpl["t"] = true;
     acFilterTmpl["squawk"] = true;
 
-    DynamicJsonDocument doc(24576);
-    DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
-    http.end();
+    HttpRequest request(url);
+    request.userAgent = USER_AGENT;
+    request.timeoutMs = HTTP_TIMEOUT_MS;
+    request.stream = true;
+    request.filter = &filter;
 
-    if (error) {
-        Serial.printf("FlightService: JSON parsing failed: %s\n", error.c_str());
-        return false;
-    }
+    DynamicJsonDocument doc(24576);
+    if (!HttpService::getJson(TAG, request, doc)) return false;
 
     JsonArray acArr = doc["ac"].as<JsonArray>();
     if (acArr.isNull()) {
-        Serial.println("FlightService: No aircraft in range.");
-        return true;
+        LogService::failed(TAG, "response missing 'ac' array");
+        return false;
     }
 
     for (JsonObject state : acArr) {
@@ -160,7 +149,7 @@ bool FlightService::fetchNearbyAircraft(const Config& config, FlightAircraft* ou
         if (outCount < maxOut) outCount++;
     }
 
-    Serial.printf("FlightService: Success! %d aircraft kept after distance ranking%s.\n", outCount, radarViewOnly ? " (inside radar view)" : "");
+    LogService::info(TAG, "%d of %d aircraft kept after distance ranking%s", outCount, outTotalCount, radarViewOnly ? " (inside radar view)" : "");
     return true;
 }
 
@@ -181,38 +170,28 @@ void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* out
     String payload;
     serializeJson(reqDoc, payload);
 
-    Serial.println("FlightService: Looking up routes for " + String(planes.size()) + " aircraft -> " + String(ADSBLOL_ROUTE_URL) + " (" + payload + ")");
-
-    HTTPClient http;
-    http.setReuse(false);
-    http.begin(ADSBLOL_ROUTE_URL);
-    http.setUserAgent(USER_AGENT);
-    http.addHeader("Content-Type", HEADER_JSON);
-    http.addHeader("Accept", HEADER_JSON);
-    http.addHeader("Referer", HEADER_REFERER);
-    http.setConnectTimeout(HTTP_TIMEOUT_MS);
-    http.setTimeout(HTTP_TIMEOUT_MS);
-    int httpCode = http.POST(payload);
-
-    if (httpCode != HTTP_CODE_OK) {
-        Serial.printf("FlightService: Route lookup failed, code: %d\n", httpCode);
-        Serial.println("FlightService: Response body: " + http.getString());
-        http.end();
-        return;
-    }
+    HttpRequest request(ADSBLOL_ROUTE_URL);
+    request.method = "POST";
+    request.body = payload;
+    request.contentType = HEADER_JSON;
+    request.accept = HEADER_JSON;
+    request.referer = HEADER_REFERER;
+    request.userAgent = USER_AGENT;
+    request.timeoutMs = HTTP_TIMEOUT_MS;
 
     DynamicJsonDocument doc(8192);
-    DeserializationError error = deserializeJson(doc, http.getStream());
-    http.end();
-    if (error) {
-        Serial.printf("FlightService: Route JSON parsing failed: %s\n", error.c_str());
+    if (!HttpService::getJson(TAG, request, doc)) {
+        LogService::info(TAG, "Route lookup failed, showing aircraft without routes");
         return;
     }
 
     JsonArray routes = doc.as<JsonArray>();
-    if (routes.isNull()) return;
+    if (routes.isNull()) {
+        LogService::info(TAG, "Route response is not a list, showing aircraft without routes");
+        return;
+    }
 
-    Serial.printf("FlightService: Received %d route record(s).\n", routes.size());
+    LogService::info(TAG, "Received %d route record(s)", routes.size());
 
     for (JsonObject route : routes) {
         String callsign = route["callsign"].isNull() ? "" : route["callsign"].as<String>();
@@ -254,55 +233,38 @@ void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* out
 
     int matched = 0;
     for (int i = 0; i < count; i++) {
-        if (!aircraft[i].has_route) continue;
+        if (!aircraft[i].has_route) {
+            LogService::info(TAG, "  %s: no route known in the adsb.lol database", aircraft[i].callsign.c_str());
+            continue;
+        }
         matched++;
-        Serial.printf("FlightService:   %s: %s -> %s (%s)\n", aircraft[i].callsign.c_str(), aircraft[i].origin_code.c_str(), aircraft[i].destination_code.c_str(), aircraft[i].airline_code.c_str());
+        LogService::info(TAG, "  %s: %s -> %s (%s)", aircraft[i].callsign.c_str(), aircraft[i].origin_code.c_str(), aircraft[i].destination_code.c_str(), aircraft[i].airline_code.c_str());
     }
-    Serial.printf("FlightService: Success! %d/%d aircraft matched a route.\n", matched, count);
+    LogService::info(TAG, "%d/%d aircraft matched a route", matched, count);
 }
 
 void FlightService::fetchAircraftDetails(const String& icao24, String& outManufacturer, String& outType) {
     if (icao24.length() == 0) return;
 
-    String url = String(ADSBDB_AIRCRAFT_URL) + icao24;
-    Serial.println("FlightService: Fetching aircraft metadata from ADSBDB -> " + url);
-
-    HTTPClient http;
-    http.setReuse(false);
-    http.begin(url);
-    http.setConnectTimeout(HTTP_TIMEOUT_MS);
-    http.setTimeout(HTTP_TIMEOUT_MS);
-    int httpCode = http.GET();
-
-    if (httpCode == HTTP_CODE_NOT_FOUND) {
-        Serial.println("FlightService: No ADSBDB aircraft info found.");
-        http.end();
-        return;
-    }
-    if (httpCode != HTTP_CODE_OK) {
-        Serial.printf("FlightService: ADSBDB request failed, code: %d\n", httpCode);
-        http.end();
-        return;
-    }
+    HttpRequest request(String(ADSBDB_AIRCRAFT_URL) + icao24);
+    request.timeoutMs = HTTP_TIMEOUT_MS;
 
     DynamicJsonDocument doc(1024);
-    DeserializationError error = deserializeJson(doc, http.getStream());
-    http.end();
-    if (error) {
-        Serial.printf("FlightService: ADSBDB JSON parsing failed: %s\n", error.c_str());
+    if (!HttpService::getJson(TAG, request, doc)) {
+        LogService::info(TAG, "Aircraft details lookup failed, showing aircraft without details");
         return;
     }
 
     JsonObject aircraft = doc["response"]["aircraft"];
     if (aircraft.isNull()) {
-        Serial.println("FlightService: ADSBDB response had no aircraft info.");
+        LogService::info(TAG, "No aircraft details found for %s", icao24.c_str());
         return;
     }
 
     outManufacturer = aircraft["manufacturer"].isNull() ? "" : aircraft["manufacturer"].as<String>();
     outType = aircraft["type"].isNull() ? "" : aircraft["type"].as<String>();
 
-    Serial.println("FlightService: Success! Manufacturer: " + outManufacturer + " Type: " + outType);
+    LogService::info(TAG, "Aircraft details: %s %s", outManufacturer.c_str(), outType.c_str());
 }
 
 float FlightService::haversineKm(float lat1, float lon1, float lat2, float lon2) {

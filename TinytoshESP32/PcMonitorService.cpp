@@ -3,6 +3,7 @@
 #include <HardwareSerial.h>
 
 #include "JsonSerializer.h"
+#include "LogService.h"
 #include "soc/usb_serial_jtag_struct.h"
 
 void PcMonitorService::begin() {
@@ -13,7 +14,7 @@ void PcMonitorService::begin() {
 }
 
 void PcMonitorService::reconnectUsb() {
-    Serial.println("PcMonitorService: Re-connecting USB (soft replug)...");
+    LogService::info(TAG, "Re-connecting USB (soft replug)");
     Serial.flush();
     USB_SERIAL_JTAG.conf0.pad_pull_override = 1;
     USB_SERIAL_JTAG.conf0.dp_pullup = 0;

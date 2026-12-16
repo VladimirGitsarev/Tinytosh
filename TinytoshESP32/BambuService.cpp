@@ -5,6 +5,7 @@
 #include <WiFiClient.h>
 
 #include "ConfigManager.h"
+#include "LogService.h"
 
 BambuService* BambuService::instance = nullptr;
 
@@ -28,13 +29,13 @@ void BambuService::loop() {
     if (!config->show_bambu || config->bambu_sn == "") {
         if (client.connected()) {
             client.disconnect();
-            Serial.println("BambuService: Disconnected (Module disabled or missing credentials)");
+            LogService::info(TAG, "Disconnected (module disabled or missing credentials)");
         }
         return;
     }
 
     if (data->status != "SYNCING" && lastMessageTime > 0 && (millis() - lastMessageTime > BAMBU_DATA_TIMEOUT_MS)) {
-        Serial.println("BambuService: Connection timed out. Resetting to SYNCING");
+        LogService::failed(TAG, "no printer data for %lu s, resetting to SYNCING", BAMBU_DATA_TIMEOUT_MS / 1000);
         
         data->status = "SYNCING";
         data->progress = 0;
@@ -67,17 +68,17 @@ void BambuService::loop() {
         if (config->bambu_ip != "") {
             WiFiClient probeClient;
             if (!probeClient.connect(config->bambu_ip.c_str(), BAMBU_MQTT_PORT, BAMBU_PROBE_KNOWN_IP_MS)) {
-                Serial.println("BambuService: Printer offline at saved IP (" + config->bambu_ip + ").");
+                LogService::failed(TAG, "printer offline at saved IP %s", config->bambu_ip.c_str());
                 startScannerSafely();
                 return;
             }
             probeClient.stop(); 
 
-            Serial.println("BambuService: Printer answered at " + config->bambu_ip + "! Negotiating TLS...");
+            LogService::info(TAG, "Printer answered at %s, negotiating TLS", config->bambu_ip.c_str());
             client.setServer(config->bambu_ip.c_str(), BAMBU_MQTT_PORT);
             
             if (client.connect("TinytoshClient", "bblp", config->bambu_code.c_str())) {
-                Serial.println("BambuService: Connected!");
+                LogService::ok(TAG, "Connected to printer at %s", config->bambu_ip.c_str());
                 
                 lastMessageTime = millis(); 
 
@@ -89,11 +90,10 @@ void BambuService::loop() {
                 client.publish(reqTopic.c_str(), payload.c_str());
                 
             } else {
-                Serial.print("BambuService: TLS Connect failed, rc=");
-                Serial.println(client.state());
+                LogService::failed(TAG, "MQTT/TLS connect failed, rc=%d", client.state());
             }
         } else {
-            Serial.println("BambuService: No saved IP.");
+            LogService::info(TAG, "No saved printer IP");
             startScannerSafely();
         }
     }
@@ -109,7 +109,7 @@ void BambuService::startScannerSafely() {
             if (lastDot > 0) {
                 scanBaseIp = localIp.substring(0, lastDot + 1);
                 isScanning = true;
-                Serial.println("BambuService: Starting background scanner on subnet " + scanBaseIp + "x");
+                LogService::info(TAG, "Starting background scanner on subnet %sx", scanBaseIp.c_str());
                 
                 xTaskCreate(
                     BambuService::scanNetworkTask, 
@@ -123,7 +123,7 @@ void BambuService::startScannerSafely() {
             }
         }
     }
-    Serial.println("BambuService: Cannot scan right now. Waiting for stable WiFi IP.");
+    LogService::info(TAG, "Cannot scan right now, waiting for a stable WiFi IP");
 }
 
 void BambuService::scanNetworkTask(void* parameter) {
@@ -133,12 +133,12 @@ void BambuService::scanNetworkTask(void* parameter) {
         if (!service->isScanning) break;
 
         String testIp = service->scanBaseIp + String(i);
-        if (i % 50 == 0) Serial.println("BambuService: Scanning network... (" + testIp + ")");
+        if (i % 50 == 0) LogService::info(TAG, "Scanning network (%s)", testIp.c_str());
 
         WiFiClient probeClient;
         if (probeClient.connect(testIp.c_str(), BAMBU_MQTT_PORT, BAMBU_PROBE_SCAN_MS)) {
             probeClient.stop();
-            Serial.println("BambuService: 🎉 PRINTER FOUND at " + testIp);
+            LogService::ok(TAG, "Printer found at %s", testIp.c_str());
             service->config->bambu_ip = testIp;
             service->lastReconnectAttempt = millis() - BAMBU_RECONNECT_INTERVAL_MS + BAMBU_SCAN_COOLDOWN_MS;
             service->isScanning = false; 
@@ -153,7 +153,7 @@ void BambuService::scanNetworkTask(void* parameter) {
     }
 
     if (service->isScanning) {
-        Serial.println("BambuService: Scan complete. Printer not found on network.");
+        LogService::failed(TAG, "scan complete, printer not found on the network");
     }
     
     service->isScanning = false;
@@ -173,8 +173,7 @@ void BambuService::mqttCallback(char* topic, byte* payload, unsigned int length)
     DeserializationError error = deserializeJson(doc, message);
 
     if (error) {
-        Serial.print("BambuService JSON Parse failed: ");
-        Serial.println(error.c_str());
+        LogService::failed(TAG, "JSON parse error: %s", error.c_str());
         return;
     }
 

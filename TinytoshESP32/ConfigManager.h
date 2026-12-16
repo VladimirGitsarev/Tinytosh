@@ -13,6 +13,8 @@ public:
     void clearAllPreferences();
 
 private:
+    static constexpr const char* TAG = "ConfigManager";
+
     const char* PREF_NAMESPACE;
     Preferences preferences;
 };

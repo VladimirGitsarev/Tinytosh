@@ -1,65 +1,49 @@
 #include "CalendarService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <time.h>
-#include <WiFiClientSecure.h>
+
+#include "HttpService.h"
+#include "LogService.h"
 
 CalendarService::CalendarService() {}
 
-void CalendarService::fetchHolidays(const String& countryCode, CalendarData& data) {
+bool CalendarService::fetchHolidays(const String& countryCode, CalendarData& data) {
     if (countryCode == "") {
-        Serial.println("CalendarService: No country code set. Skipping fetch.");
-        return;
+        LogService::failed(TAG, "no country code set");
+        return false;
     }
 
     time_t now = time(nullptr);
     struct tm timeinfo;
-    if (!localtime_r(&now, &timeinfo) || timeinfo.tm_year < 120) { 
-        Serial.println("CalendarService: Time not synced yet. Cannot determine year.");
-        return;
+    if (!localtime_r(&now, &timeinfo) || timeinfo.tm_year < 120) {
+        LogService::failed(TAG, "time not synced yet, cannot determine the year");
+        return false;
     }
     int currentYear = timeinfo.tm_year + 1900;
 
-    String url = String(API_BASE_URL) + String(currentYear) + "/" + countryCode;
-    Serial.println("CalendarService: Fetching holidays from Nager.Date -> " + url);
-    
-    WiFiClientSecure client;
-    client.setInsecure(); 
-    
-    HTTPClient http;
-    http.begin(client, url);
-    http.setConnectTimeout(5000); 
-    http.setTimeout(5000);
-    int httpCode = http.GET();
+    HttpRequest request(String(API_BASE_URL) + String(currentYear) + "/" + countryCode);
+    request.insecureTls = true;
 
-    if (httpCode == HTTP_CODE_OK) {
-        String payload = http.getString();
+    DynamicJsonDocument doc(8192);
+    if (!HttpService::getJson(TAG, request, doc)) return false;
 
-        DynamicJsonDocument doc(8192);
-        DeserializationError error = deserializeJson(doc, payload);
-
-        if (!error) {
-            JsonArray arr = doc.as<JsonArray>();
-            data.count = 0;
-            
-            for (JsonObject v : arr) {
-                if (data.count >= 30) break;
-                
-                data.items[data.count].date = v["date"].as<String>();
-                data.items[data.count].name = v["name"].as<String>();
-                data.count++;
-            }
-            
-            data.last_fetch_year = currentYear;
-            Serial.printf("CalendarService: Successfully loaded %d holidays.\n", data.count);
-        } else {
-            Serial.print("CalendarService: JSON parsing failed: ");
-            Serial.println(error.c_str());
-        }
-    } else {
-        Serial.printf("CalendarService: HTTP GET failed, code: %d\n", httpCode);
+    JsonArray arr = doc.as<JsonArray>();
+    if (arr.isNull()) {
+        LogService::failed(TAG, "response is not a holiday list");
+        return false;
     }
-    
-    http.end();
+
+    data.count = 0;
+    for (JsonObject v : arr) {
+        if (data.count >= 30) break;
+
+        data.items[data.count].date = v["date"].as<String>();
+        data.items[data.count].name = v["name"].as<String>();
+        data.count++;
+    }
+
+    data.last_fetch_year = currentYear;
+    LogService::ok(TAG, "%d holidays for %s in %d", data.count, countryCode.c_str(), currentYear);
+    return true;
 }

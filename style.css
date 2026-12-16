@@ -197,6 +197,27 @@ details[open] summary::after { content: '-'; }
 .step-subtitle-make { margin-top: 25px; color: var(--accent); }
 .make-list { margin-top: 10px; }
 
+/* Live API Status */
+.api-monitor { margin-top: 25px; }
+.api-monitor-summary { margin-left: 10px; font-weight: 400; font-size: 0.85rem; color: var(--text-muted); }
+.api-monitor-summary.has-errors { color: #f87171; }
+.api-monitor-intro { margin: 0 0 15px 0; }
+.api-monitor-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.btn-small { min-width: 0; padding: 6px 14px; font-size: 0.8rem; }
+.btn-small:disabled { opacity: 0.5; cursor: wait; }
+.api-monitor-table td { vertical-align: middle; padding: 8px 12px; }
+.api-screen { color: var(--text); white-space: nowrap; }
+.api-endpoint { display: block; font-family: monospace; color: var(--text); }
+.api-mode { display: block; font-size: 0.7rem; letter-spacing: 1px; text-transform: uppercase; color: var(--text-muted); opacity: 0.7; }
+.api-status { display: flex; align-items: center; gap: 8px; font-family: monospace; font-size: 0.8rem; }
+.api-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: #64748b; }
+.api-status.ok .api-dot { background: var(--idea-border); }
+.api-status.error .api-dot { background: #ef4444; }
+.api-status.error { color: var(--text); }
+.api-status.checking .api-dot { animation: api-pulse 1s ease-in-out infinite; }
+.api-action { text-align: right; }
+@keyframes api-pulse { 50% { opacity: 0.3; } }
+
 /* Footer */
 .page-footer { margin-top: 60px; padding-bottom: 40px; font-size: 0.8rem; color: var(--text-muted); }
 .footer-link { color: var(--accent); text-decoration: none; }

@@ -12,13 +12,14 @@
 #include "DaylightService.h"
 #include "DisplayService.h"
 #include "FlightService.h"
+#include "HttpService.h"
 #include "IssService.h"
+#include "LogService.h"
 #include "MoonService.h"
 #include "PopulationService.h"
 #include "StockService.h"
 #include "TimeService.h"
 #include "WeatherService.h"
-
 
 extern ConfigManager configManager;
 extern DisplayService displayService;
@@ -35,61 +36,231 @@ extern StockService stockService;
 extern CryptoService cryptoService;
 extern CurrencyService currencyService;
 
-unsigned long DataSyncService::getGlobalIntervalMs(const Config& config, bool nightModeLatched) const {
-    unsigned long multiplier = nightModeLatched ? NIGHT_INTERVAL_MULTIPLIER : 1;
-    return config.refresh_interval_min * 60000UL * multiplier;
-}
-
-bool DataSyncService::isFetchDue(unsigned long lastFetch, int customMin, const Config& config, bool nightModeLatched) const {
-    if (customMin <= 0) {
-        return isGlobalSyncDue(config, nightModeLatched);
-    }
-
-    unsigned long multiplier = nightModeLatched ? NIGHT_INTERVAL_MULTIPLIER : 1;
-    unsigned long intervalMs = (unsigned long)customMin * 60000UL * multiplier;
-    return (millis() - lastFetch) > intervalMs;
-}
-
-bool DataSyncService::isGlobalSyncDue(const Config& config, bool nightModeLatched) const {
-    return (millis() - trackers.lastDataUpdate) > getGlobalIntervalMs(config, nightModeLatched);
-}
-
-void DataSyncService::markGlobalSynced() {
-    trackers.lastDataUpdate = millis();
-}
-
-bool DataSyncService::isDue(ScreenType screen, const Config& config, bool nightModeLatched) const {
+bool DataSyncService::isEnabled(ScreenType screen, const Config& config) {
     switch (screen) {
-        case SCREEN_WEATHER:
-            return config.show_weather && isFetchDue(trackers.lastWeatherFetch, config.custom_weather_int_min, config, nightModeLatched);
-        case SCREEN_AIR_QUALITY:
-            return config.show_aqi && isFetchDue(trackers.lastAqiFetch, config.custom_aqi_int_min, config, nightModeLatched);
-        case SCREEN_ISS:
-            return config.show_iss && isFetchDue(trackers.lastIssFetch, config.custom_iss_int_min, config, nightModeLatched);
-        case SCREEN_FLIGHT:
-            return config.show_flight && isFetchDue(trackers.lastFlightFetch, config.custom_flight_int_min, config, nightModeLatched);
-        case SCREEN_STOCK:
-            return config.show_stock && isFetchDue(trackers.lastStockFetch, config.custom_stock_int_min, config, nightModeLatched);
-        case SCREEN_CRYPTO:
-            return config.show_crypto && isFetchDue(trackers.lastCryptoFetch, config.custom_crypto_int_min, config, nightModeLatched);
-        case SCREEN_CURRENCY:
-            return config.show_currency && isFetchDue(trackers.lastCurrencyFetch, config.custom_currency_int_min, config, nightModeLatched);
-        default:
-            return false;
+        case SCREEN_CALENDAR:    return config.show_calendar && config.calendar_show_holidays;
+        case SCREEN_WEATHER:     return config.show_weather;
+        case SCREEN_AIR_QUALITY: return config.show_aqi;
+        case SCREEN_DAYLIGHT:    return config.show_daylight;
+        case SCREEN_MOON:        return config.show_moon;
+        case SCREEN_ISS:         return config.show_iss;
+        case SCREEN_FLIGHT:      return config.show_flight;
+        case SCREEN_POPULATION:  return config.show_population;
+        case SCREEN_STOCK:       return config.show_stock;
+        case SCREEN_CRYPTO:      return config.show_crypto;
+        case SCREEN_CURRENCY:    return config.show_currency;
+        default:                 return false;
     }
 }
 
-void DataSyncService::markFetched(ScreenType screen) {
-    unsigned long now = millis();
+bool DataSyncService::isDailyScreen(ScreenType screen) {
+    return screen == SCREEN_CALENDAR || screen == SCREEN_DAYLIGHT || screen == SCREEN_MOON || screen == SCREEN_POPULATION;
+}
+
+bool DataSyncService::isDayChanged(ScreenType screen, const AppState& state) {
+    time_t now = time(nullptr);
+    struct tm timeinfo;
+    localtime_r(&now, &timeinfo);
+
     switch (screen) {
-        case SCREEN_WEATHER: trackers.lastWeatherFetch = now; break;
-        case SCREEN_AIR_QUALITY: trackers.lastAqiFetch = now; break;
-        case SCREEN_ISS: trackers.lastIssFetch = now; break;
-        case SCREEN_FLIGHT: trackers.lastFlightFetch = now; break;
-        case SCREEN_STOCK: trackers.lastStockFetch = now; break;
-        case SCREEN_CRYPTO: trackers.lastCryptoFetch = now; break;
-        case SCREEN_CURRENCY: trackers.lastCurrencyFetch = now; break;
+        case SCREEN_CALENDAR:   return state.calendar.last_fetch_year != timeinfo.tm_year + 1900;
+        case SCREEN_DAYLIGHT:   return state.daylight.last_fetch_yday != timeinfo.tm_yday;
+        case SCREEN_MOON:       return state.moon.last_fetch_yday != timeinfo.tm_yday;
+        case SCREEN_POPULATION: return state.population.last_fetch_yday != timeinfo.tm_yday;
+        default:                return false;
+    }
+}
+
+unsigned long DataSyncService::retryDelayMs(uint8_t failures, unsigned long capMs) {
+    uint8_t shift = min<uint8_t>(failures - 1, MAX_RETRY_SHIFT);
+    unsigned long delayMs = RETRY_BASE_MS << shift;
+    return min(delayMs, capMs);
+}
+
+unsigned long DataSyncService::getIntervalMs(ScreenType screen, const Config& config, bool nightModeLatched) const {
+    int customMin = 0;
+    switch (screen) {
+        case SCREEN_WEATHER:     customMin = config.custom_weather_int_min; break;
+        case SCREEN_AIR_QUALITY: customMin = config.custom_aqi_int_min; break;
+        case SCREEN_ISS:         customMin = config.custom_iss_int_min; break;
+        case SCREEN_FLIGHT:      customMin = config.custom_flight_int_min; break;
+        case SCREEN_STOCK:       customMin = config.custom_stock_int_min; break;
+        case SCREEN_CRYPTO:      customMin = config.custom_crypto_int_min; break;
+        case SCREEN_CURRENCY:    customMin = config.custom_currency_int_min; break;
         default: break;
+    }
+
+    unsigned long minutes = (customMin > 0) ? customMin : config.refresh_interval_min;
+    unsigned long multiplier = nightModeLatched ? NIGHT_INTERVAL_MULTIPLIER : 1;
+    return minutes * 60000UL * multiplier;
+}
+
+bool DataSyncService::isDue(ScreenType screen, const AppState& state, bool nightModeLatched) const {
+    if (!isEnabled(screen, state.config)) return false;
+
+    const FetchTracker& t = state.sync.screens[screen];
+    unsigned long sinceLastAttempt = millis() - t.lastAttempt;
+
+    if (isDailyScreen(screen)) {
+        if (!isDayChanged(screen, state)) return false;
+        if (t.failures == 0) return true;
+        return sinceLastAttempt > retryDelayMs(t.failures, DAILY_RETRY_CAP_MS);
+    }
+
+    unsigned long intervalMs = getIntervalMs(screen, state.config, nightModeLatched);
+    unsigned long waitMs = (t.failures == 0) ? intervalMs : retryDelayMs(t.failures, intervalMs);
+    return sinceLastAttempt > waitMs;
+}
+
+void DataSyncService::recordAttempt(FetchTracker& tracker, bool ok, const String& error) {
+    tracker.lastAttempt = millis();
+
+    if (ok) {
+        tracker.lastSuccess = tracker.lastAttempt;
+        tracker.failures = 0;
+        tracker.retryDelayMs = 0;
+        tracker.lastError[0] = '\0';
+        return;
+    }
+
+    if (tracker.failures < 255) tracker.failures++;
+    strlcpy(tracker.lastError, error.length() > 0 ? error.c_str() : FALLBACK_ERROR, sizeof(tracker.lastError));
+}
+
+void DataSyncService::recordResult(ScreenType screen, bool ok, const String& error, AppState& state, bool nightModeLatched) {
+    FetchTracker& t = state.sync.screens[screen];
+    recordAttempt(t, ok, error);
+    if (ok) return;
+
+    unsigned long capMs = isDailyScreen(screen) ? DAILY_RETRY_CAP_MS : getIntervalMs(screen, state.config, nightModeLatched);
+    t.retryDelayMs = retryDelayMs(t.failures, capMs);
+    LogService::failed(TAG, "%s fetch failed (%d in a row), next retry in %lu s", SCREEN_NAMES[screen], t.failures, t.retryDelayMs / 1000);
+}
+
+void __attribute__((noinline)) DataSyncService::clearScreenData(ScreenType screen, AppState& state, const bool* failedEntries) {
+    switch (screen) {
+        case SCREEN_CALENDAR:    state.calendar = CalendarData(); break;
+        case SCREEN_WEATHER:     state.weather = WeatherData(); break;
+        case SCREEN_AIR_QUALITY: state.aqi = AirQualityData(); break;
+        case SCREEN_DAYLIGHT:    state.daylight = DaylightData(); break;
+        case SCREEN_MOON:        state.moon = MoonData(); break;
+        case SCREEN_ISS:         state.iss = IssData(); break;
+        case SCREEN_FLIGHT:      state.flight = FlightData(); break;
+        case SCREEN_POPULATION:  state.population = PopulationData(); break;
+        case SCREEN_STOCK:
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) if (failedEntries[i]) state.stocks[i] = StockData();
+            break;
+        case SCREEN_CRYPTO:
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) if (failedEntries[i]) state.cryptos[i] = CryptoData();
+            break;
+        case SCREEN_CURRENCY:
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) if (failedEntries[i]) state.currencies[i] = CurrencyData();
+            break;
+        default: break;
+    }
+}
+
+void DataSyncService::fetchScreen(ScreenType screen, AppState& state, bool fullSync, bool nightModeLatched) {
+    Config& config = state.config;
+    bool ok = true;
+    bool failedEntries[MAX_MULTI_ENTRIES] = {};
+    String error;
+    HttpService::clearLastError();
+
+    switch (screen) {
+        case SCREEN_CALENDAR:
+            if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating Calendar...", "\n", "Country:", config.country}, true);
+            ok = calendarService.fetchHolidays(config.country_code, state.calendar);
+            break;
+
+        case SCREEN_WEATHER:
+            if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating Weather...", "\n", "Location:", config.city}, true);
+            ok = weatherService.fetchWeather(config, state.weather, TimeService::getCurrentTime(config.time_format));
+            break;
+
+        case SCREEN_AIR_QUALITY:
+            if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating AQI...", "\n", "Location:", config.city}, true);
+            ok = airQualityService.fetchAirQuality(config, state.aqi);
+            break;
+
+        case SCREEN_DAYLIGHT:
+            if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating Daylight...", "\n", "Location:", config.city}, true);
+            ok = daylightService.fetchDaylight(config, state.daylight);
+            break;
+
+        case SCREEN_MOON:
+            if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating Moon...", "\n", "Location:", config.city}, true);
+            ok = moonService.fetchMoon(config, state.moon);
+            break;
+
+        case SCREEN_ISS:
+            if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating ISS...", "\n", "Tracking:", "Space Station"}, true);
+            ok = issService.fetchIss(config, state.iss, fullSync);
+            break;
+
+        case SCREEN_FLIGHT:
+            if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating Flights...", "\n", "Radius:", String(config.flight_radius_nm) + " nm"}, true);
+            ok = flightService.fetchFlights(config, state.flight);
+            break;
+
+        case SCREEN_POPULATION:
+            if (fullSync) {
+                String popLoc = (config.pop_show_world && config.pop_show_country && config.country_code != "") ? ("World + " + config.country_code) : (config.pop_show_world ? "World" : config.country_code);
+                displayService.showOLEDStatus({"\n", "\n", "Updating Populace...", "\n", "Location:", popLoc}, true);
+            }
+            ok = populationService.fetchPopulation(config, state.population);
+            break;
+
+        case SCREEN_STOCK:
+            for (int i = 0; i < config.stock_count; i++) {
+                if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating Stocks...", "\n", "Stock:", config.stock_symbols[i]}, true);
+                if (!stockService.fetchStock(config.stock_symbols[i], state.stocks[i])) {
+                    if (error.length() == 0) error = HttpService::lastError();
+                    failedEntries[i] = true;
+                    ok = false;
+                }
+            }
+            break;
+
+        case SCREEN_CRYPTO:
+            for (int i = 0; i < config.crypto_count; i++) {
+                if (fullSync) displayService.showOLEDStatus({"\n", "\n", "Updating Crypto...", "\n", "Ticker ID:", String(config.crypto_ids[i])}, true);
+                if (!cryptoService.fetchPrice(config.crypto_ids[i], state.cryptos[i])) {
+                    if (error.length() == 0) error = HttpService::lastError();
+                    failedEntries[i] = true;
+                    ok = false;
+                }
+            }
+            break;
+
+        case SCREEN_CURRENCY:
+            for (int i = 0; i < config.currency_count; i++) {
+                if (fullSync) {
+                    String baseUpper = String(config.currency_bases[i]);
+                    baseUpper.toUpperCase();
+                    String targetUpper = String(config.currency_targets[i]);
+                    targetUpper.toUpperCase();
+                    displayService.showOLEDStatus({"\n", "\n", "Updating Currency...", "\n", "Currencies:", baseUpper + " -> " + targetUpper}, true);
+                }
+                if (!currencyService.fetchRate(config.currency_bases[i], config.currency_targets[i], state.currencies[i])) {
+                    if (error.length() == 0) error = HttpService::lastError();
+                    failedEntries[i] = true;
+                    ok = false;
+                }
+            }
+            break;
+
+        default:
+            return;
+    }
+
+    if (!ok && error.length() == 0) error = HttpService::lastError();
+    recordResult(screen, ok, error, state, nightModeLatched);
+
+    uint8_t failures = state.sync.screens[screen].failures;
+    if (!ok && failures >= FAILURES_BEFORE_CLEAR) {
+        if (failures == FAILURES_BEFORE_CLEAR) LogService::info(TAG, "%s failed %d times in a row, showing No Data until it recovers", SCREEN_NAMES[screen], failures);
+        clearScreenData(screen, state, failedEntries);
     }
 }
 
@@ -99,124 +270,36 @@ void DataSyncService::runFullSync(AppState& state) {
     // 1. Location Detection
     if (config.auto_detect) {
         displayService.showOLEDStatus({"\n", "\n", "Detecting Location...", "\n", "Please wait..."}, true);
-        if (timeService.fetchLocationData(config)) {
-            Serial.println("Location updated via IP");
-        }
+        HttpService::clearLastError();
+        bool ok = timeService.fetchLocationData(config);
+        recordAttempt(state.sync.location, ok, HttpService::lastError());
     }
 
     // 2. Sync Time (Depends on Location/Timezone)
     displayService.showOLEDStatus({"\n", "\n", "Syncing Time...", "\n", "Timezone:", config.timezone}, true);
     timeService.syncNTP(config.timezone);
 
-    struct tm timeinfo;
-    getLocalTime(&timeinfo);
-    int current_year = timeinfo.tm_year + 1900;
-    int current_yday = timeinfo.tm_yday;
-
-    // 3. Fetch Calendar (Holidays - Depends on Country (Country Code))
-    if (config.show_calendar && config.calendar_show_holidays && state.calendar.last_fetch_year != current_year) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Calendar...", "\n", "Country:", config.country}, true);
-        calendarService.fetchHolidays(config.country_code, state.calendar);
-    }
-
-    // 4. Fetch Weather (Depends on Lat/Lon)
-    if (config.show_weather) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Weather...", "\n", "Location:", config.city}, true);
-        String updateTime = TimeService::getCurrentTime(config.time_format);
-        weatherService.fetchWeather(config, state.weather, updateTime);
-        markFetched(SCREEN_WEATHER);
-    }
-
-    // 5. Fetch Air Quality (Depends on Lat/Lon)
-    if (config.show_aqi) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating AQI...", "\n", "Location:", config.city}, true);
-        airQualityService.fetchAirQuality(config, state.aqi);
-        markFetched(SCREEN_AIR_QUALITY);
-    }
-
-    // 6. Fetch Daylight (Depends on Lat/Lon)
-    if (config.show_daylight && state.daylight.last_fetch_yday != current_yday) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Daylight...", "\n", "Location:", config.city}, true);
-        daylightService.fetchDaylight(config, state.daylight);
-    }
-
-    // 7. Fetch Moon (Depends on Lat/Lon)
-    if (config.show_moon && state.moon.last_fetch_yday != current_yday) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Moon...", "\n", "Location:", config.city}, true);
-        moonService.fetchMoon(config, state.moon);
-    }
-
-    // 8. Fetch ISS (Independent)
-    if (config.show_iss) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating ISS...", "\n", "Tracking:", "Space Station"}, true);
-        issService.fetchIss(config, state.iss, true);
-        markFetched(SCREEN_ISS);
-    }
-
-    // 9. Fetch Flight Radar (Depends on Lat/Lon)
-    if (config.show_flight) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Flights...", "\n", "Radius:", String(config.flight_radius_nm) + " nm"}, true);
-        flightService.fetchFlights(config, state.flight);
-        markFetched(SCREEN_FLIGHT);
-    }
-
-    // 10. Fetch Population (Depends on Country Code)
-    if (config.show_population && state.population.last_fetch_yday != current_yday) {
-        String popLoc = (config.pop_show_world && config.pop_show_country && config.country_code != "") ? ("World + " + config.country_code) : (config.pop_show_world ? "World" : config.country_code);
-        displayService.showOLEDStatus({"\n", "\n", "Updating Populace...", "\n", "Location:", popLoc}, true);
-        populationService.fetchPopulation(config, state.population);
-    }
-
-    // 11. Fetch Stocks (Independent)
-    if (config.show_stock) {
-        for (int i = 0; i < config.stock_count; i++) {
-            displayService.showOLEDStatus({"\n", "\n", "Updating Stocks...", "\n", "Stock:", config.stock_symbols[i]}, true);
-            stockService.fetchStock(config.stock_symbols[i], state.stocks[i]);
-        }
-        markFetched(SCREEN_STOCK);
-    }
-
-    // 12. Fetch Crypto (Independent)
-    if (config.show_crypto) {
-        for (int i = 0; i < config.crypto_count; i++) {
-            displayService.showOLEDStatus({"\n", "\n", "Updating Crypto...", "\n", "Ticker ID:", String(config.crypto_ids[i])}, true);
-            cryptoService.fetchPrice(config.crypto_ids[i], state.cryptos[i]);
-        }
-        markFetched(SCREEN_CRYPTO);
-    }
-
-    // 13. Fetch Currency (Independent)
-    if (config.show_currency) {
-        for (int i = 0; i < config.currency_count; i++) {
-            String baseUpper = String(config.currency_bases[i]);
-            baseUpper.toUpperCase();
-            String targetUpper = String(config.currency_targets[i]);
-            targetUpper.toUpperCase();
-
-            displayService.showOLEDStatus({"\n", "\n", "Updating Currency...", "\n", "Currencies:", baseUpper + " -> " + targetUpper}, true);
-            currencyService.fetchRate(config.currency_bases[i], config.currency_targets[i], state.currencies[i]);
-        }
-        markFetched(SCREEN_CURRENCY);
+    // 3. Fetch Screens Data
+    for (ScreenType screen : SYNCED_SCREENS) {
+        if (!isEnabled(screen, config)) continue;
+        if (isDailyScreen(screen) && !isDayChanged(screen, state)) continue;
+        fetchScreen(screen, state, true, false);
     }
 
     displayService.showOLEDStatus({"\n", "\n", "Data Updated", "\n", "\n", "Tinytosh is Ready", "\n", "\n", "Welcome!"}, true);
 
-    // 14. Save Everything
+    // 4. Save Everything
     configManager.saveConfig(config);
-
-    markGlobalSynced();
 }
 
 void DataSyncService::maybeStartBackgroundSync(AppState& state, bool nightModeLatched) {
-    bool dueGlobal = isGlobalSyncDue(state.config, nightModeLatched);
-    bool anyScreenDue = dueGlobal
-        || isDue(SCREEN_WEATHER, state.config, nightModeLatched)
-        || isDue(SCREEN_AIR_QUALITY, state.config, nightModeLatched)
-        || isDue(SCREEN_ISS, state.config, nightModeLatched)
-        || isDue(SCREEN_FLIGHT, state.config, nightModeLatched)
-        || isDue(SCREEN_STOCK, state.config, nightModeLatched)
-        || isDue(SCREEN_CRYPTO, state.config, nightModeLatched)
-        || isDue(SCREEN_CURRENCY, state.config, nightModeLatched);
+    bool anyScreenDue = false;
+    for (ScreenType screen : SYNCED_SCREENS) {
+        if (isDue(screen, state, nightModeLatched)) {
+            anyScreenDue = true;
+            break;
+        }
+    }
 
     if (!anyScreenDue) return;
 
@@ -227,7 +310,7 @@ void DataSyncService::maybeStartBackgroundSync(AppState& state, bool nightModeLa
         activeState = &state;
         activeNightModeLatched = nightModeLatched;
 
-        Serial.println("Spawning background data update task...");
+        LogService::info(TAG, "Spawning background data update task");
         xTaskCreate(
             backgroundSyncTaskTrampoline,
             "BgUpdateTask",
@@ -245,10 +328,10 @@ void DataSyncService::backgroundSyncTaskTrampoline(void* parameter) {
 }
 
 void DataSyncService::runBackgroundSyncBody() {
-    Serial.println("Background Task: Starting API updates...");
+    LogService::info(TAG, "Background update started");
 
     if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("Background Task: WiFi offline. Will retry shortly.");
+        LogService::failed(TAG, "WiFi offline, next retry in %lu s", RETRY_BACKOFF_MS / 1000);
         lastFailedAttempt = millis();
         isBackgroundSyncRunning = false;
         backgroundSyncTaskHandle = NULL;
@@ -257,54 +340,14 @@ void DataSyncService::runBackgroundSyncBody() {
     }
 
     AppState& state = *activeState;
-    Config& config = state.config;
-    bool nightModeLatched = activeNightModeLatched;
 
-    struct tm timeinfo;
-    getLocalTime(&timeinfo);
-    int current_year = timeinfo.tm_year + 1900;
-    int current_yday = timeinfo.tm_yday;
-
-    // Daily/yearly screens are always re-checked here; they no-op internally unless the day/year rolled over.
-    if (config.show_daylight && state.daylight.last_fetch_yday != current_yday) daylightService.fetchDaylight(config, state.daylight);
-    if (config.show_moon && state.moon.last_fetch_yday != current_yday) moonService.fetchMoon(config, state.moon);
-    if (config.show_population && state.population.last_fetch_yday != current_yday) populationService.fetchPopulation(config, state.population);
-    if (config.show_calendar && config.calendar_show_holidays && state.calendar.last_fetch_year != current_year) calendarService.fetchHolidays(config.country_code, state.calendar);
-
-    // Custom-sync-eligible screens each check their own due status here.
-    if (isDue(SCREEN_WEATHER, config, nightModeLatched)) {
-        weatherService.fetchWeather(config, state.weather, TimeService::getCurrentTime(config.time_format));
-        markFetched(SCREEN_WEATHER);
-    }
-    if (isDue(SCREEN_AIR_QUALITY, config, nightModeLatched)) {
-        airQualityService.fetchAirQuality(config, state.aqi);
-        markFetched(SCREEN_AIR_QUALITY);
-    }
-    if (isDue(SCREEN_ISS, config, nightModeLatched)) {
-        issService.fetchIss(config, state.iss);
-        markFetched(SCREEN_ISS);
-    }
-    if (isDue(SCREEN_FLIGHT, config, nightModeLatched)) {
-        flightService.fetchFlights(config, state.flight);
-        markFetched(SCREEN_FLIGHT);
-    }
-    if (isDue(SCREEN_STOCK, config, nightModeLatched)) {
-        for (int i = 0; i < config.stock_count; i++) stockService.fetchStock(config.stock_symbols[i], state.stocks[i]);
-        markFetched(SCREEN_STOCK);
-    }
-    if (isDue(SCREEN_CRYPTO, config, nightModeLatched)) {
-        for (int i = 0; i < config.crypto_count; i++) cryptoService.fetchPrice(config.crypto_ids[i], state.cryptos[i]);
-        markFetched(SCREEN_CRYPTO);
-    }
-    if (isDue(SCREEN_CURRENCY, config, nightModeLatched)) {
-        for (int i = 0; i < config.currency_count; i++) currencyService.fetchRate(config.currency_bases[i], config.currency_targets[i], state.currencies[i]);
-        markFetched(SCREEN_CURRENCY);
+    for (ScreenType screen : SYNCED_SCREENS) {
+        if (isDue(screen, state, activeNightModeLatched)) fetchScreen(screen, state, false, activeNightModeLatched);
     }
 
-    if (isGlobalSyncDue(config, nightModeLatched)) markGlobalSynced();
     lastFailedAttempt = 0;
 
-    Serial.println("Background Task: Updates complete.");
+    LogService::info(TAG, "Background update complete");
     isBackgroundSyncRunning = false;
     backgroundSyncTaskHandle = NULL;
     vTaskDelete(NULL);

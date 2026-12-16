@@ -14,6 +14,8 @@ public:
     void tick();
 
 private:
+    static constexpr const char* TAG = "HardwareService";
+
     static const int MIN_GPIO_PIN = 0;
     static const int MAX_GPIO_PIN = 21;
     static const int DEFAULT_SDA_PIN = 8;

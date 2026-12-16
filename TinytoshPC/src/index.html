@@ -41,7 +41,7 @@
 
       <div class="panel hidden" id="logs-panel">
         <div class="panel-header-flex">
-          <h3 class="panel-title">USB Device Logs</h3>
+          <h3 class="panel-title">Device Logs</h3>
           <div class="panel-header-actions">
             <button type="button" id="toggle-logs-btn" class="btn-secondary btn-small">START</button>
             <button type="button" id="clear-logs-btn" class="btn-secondary btn-small">CLEAR</button>
@@ -155,7 +155,7 @@
             <p class='help-text'>Format affects both the OLED display and the Web Panel.</p>
 
             <hr>
-            <label class="checkbox-label mt-0"><input type="checkbox" id="autoDetect" name="auto_detect"> Detect Location Automatically (IP)</label>
+            <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="autoDetect" name="auto_detect"> Detect Location Automatically (IP)</label><span class="sync-badge hidden" id="sync-badge-location"></span></div>
             <p class='help-text mt-0'>Uses your IP address to determine city, coordinates, and timezone.</p>
             <fieldset id="manualFields" class="collapsible">
               <legend>Manual Location Entry</legend>
@@ -231,7 +231,7 @@
             </div>
 
             <div class="panel" id="panel-1">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showCalendar" name="show_calendar"> Calendar Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showCalendar" name="show_calendar"> Calendar Screen</label><span class="sync-badge hidden" id="sync-badge-1"></span></div>
               <div id="calendarContent" class="collapsible">
                 <div class="dashboard-grid">
                   <div class="tile"><div class="tile-icon">📅</div><div class="tile-value date-val" id="preview-date">--</div><div class="tile-label">Current Date</div></div>
@@ -248,7 +248,7 @@
             </div>
 
             <div class="panel" id="panel-2">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showWeather" name="show_weather"> Weather Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showWeather" name="show_weather"> Weather Screen</label><span class="sync-badge hidden" id="sync-badge-2"></span></div>
               <div id="weatherContent" class="collapsible">
                 <div id="weather-no-data" class="no-data-tile">☁️ Weather data will be available after sync</div>
                 <div id="weather-grid" class="hidden">
@@ -294,7 +294,7 @@
             </div>
 
             <div class="panel" id="panel-3">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showAQI" name="show_aqi"> Air Quality Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showAQI" name="show_aqi"> Air Quality Screen</label><span class="sync-badge hidden" id="sync-badge-3"></span></div>
               <div id="aqiContent" class="collapsible">
                 <div id="aqi-no-data" class="no-data-tile">🍃 Air quality data will be available after sync</div>
                 <div id="aqi-grid" class="hidden">
@@ -348,7 +348,7 @@
             </div>
 
             <div class="panel" id="panel-4">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showDaylight" name="show_daylight"> Daylight Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showDaylight" name="show_daylight"> Daylight Screen</label><span class="sync-badge hidden" id="sync-badge-4"></span></div>
               <div id="daylightContent" class="collapsible">
                 <div id="daylight-no-data" class="no-data-tile">☀️ Daylight data will be available after sync</div>
                 <div id="daylight-grid" class="hidden">
@@ -364,7 +364,7 @@
             </div>
 
             <div class="panel" id="panel-5">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showMoon" name="show_moon"> Moon Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showMoon" name="show_moon"> Moon Screen</label><span class="sync-badge hidden" id="sync-badge-5"></span></div>
               <div id="moonContent" class="collapsible">
                 <div id="moon-no-data" class="no-data-tile">🌑 Moon data will be available after sync</div>
                 <div id="moon-grid" class="hidden">
@@ -380,7 +380,7 @@
             </div>
 
             <div class="panel" id="panel-6">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showIss" name="show_iss"> ISS Tracker Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showIss" name="show_iss"> ISS Tracker Screen</label><span class="sync-badge hidden" id="sync-badge-6"></span></div>
               <div id="issContent" class="collapsible">
                 <div id="iss-no-data" class="no-data-tile">🛰️ ISS data will be available after sync</div>
                 <div id="iss-grid" class="hidden">
@@ -412,7 +412,7 @@
             </div>
 
             <div class="panel" id="panel-7">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showFlight" name="show_flight"> Flight Radar Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showFlight" name="show_flight"> Flight Radar Screen</label><span class="sync-badge hidden" id="sync-badge-7"></span></div>
               <div id="flightContent" class="collapsible">
                 <div id="flight-no-data" class="no-data-tile">🛩️ Flight data will be available after sync</div>
                 <div id="flight-grid" class="hidden">
@@ -468,7 +468,7 @@
             </div>
 
             <div class="panel" id="panel-8">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showPopulation" name="show_population"> Population Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showPopulation" name="show_population"> Population Screen</label><span class="sync-badge hidden" id="sync-badge-8"></span></div>
               <div id="popContent" class="collapsible">
                 <div id="pop-no-data" class="no-data-tile">🌍 Population data will be available after sync</div>
                 <div id="pop-grid" class="hidden">
@@ -485,7 +485,7 @@
             </div>
 
             <div class="panel" id="panel-9">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showStock" name="show_stock"> Stock Tracking Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showStock" name="show_stock"> Stock Tracking Screen</label><span class="sync-badge hidden" id="sync-badge-9"></span></div>
               <div id="stockContent" class="collapsible">
                 <div id="stock-no-data" class="no-data-tile">📈 Stock data will be available after sync</div>
                 <div id="stock-grid" class="hidden">
@@ -508,7 +508,7 @@
             </div>
 
             <div class="panel" id="panel-10">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showCrypto" name="show_crypto"> Crypto Tracking Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showCrypto" name="show_crypto"> Crypto Tracking Screen</label><span class="sync-badge hidden" id="sync-badge-10"></span></div>
               <div id="cryptoContent" class="collapsible">
                 <div id="crypto-no-data" class="no-data-tile">💰 Crypto data will be available after sync</div>
                 <div id="crypto-grid" class="hidden">
@@ -531,7 +531,7 @@
             </div>
 
             <div class="panel" id="panel-11">
-              <label class="checkbox-label mt-0"><input type="checkbox" id="showCurrency" name="show_currency"> Currency Exchange Screen</label>
+              <div class="sync-header"><label class="checkbox-label mt-0"><input type="checkbox" id="showCurrency" name="show_currency"> Currency Exchange Screen</label><span class="sync-badge hidden" id="sync-badge-11"></span></div>
               <div id="currencyContent" class="collapsible">
                 <div id="currency-no-data" class="no-data-tile">💱 Currency data will be available after sync</div>
                 <div id="currency-grid" class="hidden">

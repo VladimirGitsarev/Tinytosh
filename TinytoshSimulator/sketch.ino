@@ -105,7 +105,6 @@ const long ISS_MAX_DIRECTION_SAMPLE_GAP_SEC = 900;
 const float ISS_PASS_STEP_MIN = 0.5f;
 const float ISS_MAX_PASS_MIN = 120.0f;
 
-bool isIssValid(const IssData& data) { return !isnan(data.latitude); }
 
 bool issPredictPosition(const IssData& data, float minutesAhead, float& lat, float& lon) {
   lat = data.latitude;
@@ -483,7 +482,7 @@ void drawWeatherScreen(const Config& config, const WeatherData& data, const Stri
     int16_t x1, y1;
     uint16_t w, h;
 
-    bool valid = !isnan(data.temp) && data.weather_code != -1;
+    bool valid = data.isValid();
 
     bool showHeader = config.weather_show_header;
 
@@ -598,20 +597,6 @@ void drawWeatherScreen(const Config& config, const WeatherData& data, const Stri
         int yMiddleStart = 18;
         int middleHeight = 35;
 
-        display.setTextSize(3);
-
-        String tempValueStr = valid ? (config.round_temps ? String((int)round(displayTemp)) : String(displayTemp, 1)) : "--";
-
-        display.getTextBounds(tempValueStr.c_str(), 0, 0, &x1, &y1, &w, &h);
-        int yTemp = yMiddleStart + ((middleHeight - h) / 2);
-        int xStartTemp = 5;
-
-        display.setCursor(xStartTemp, yTemp);
-        display.print(tempValueStr);
-
-        int xDegree = xStartTemp + w + 2;
-        display.drawBitmap(xDegree, yTemp, degree_icon, 12, 12, SSD1306_WHITE);
-
         int iconSize = 24;
         int rightMargin = 5;
         int xRightEdge = display.width() - rightMargin;
@@ -631,6 +616,34 @@ void drawWeatherScreen(const Config& config, const WeatherData& data, const Stri
         display.setCursor(xDesc, yDesc);
         display.print(desc);
 
+        String tempValueStr = valid ? (config.round_temps ? String((int)round(displayTemp)) : String(displayTemp, 1)) : "--";
+        int xStartTemp = 5;
+        int degreeGap = 2;
+        int fitGap = 3;
+
+        int tempSize = 3;
+        display.setTextSize(tempSize);
+        display.getTextBounds(tempValueStr.c_str(), 0, 0, &x1, &y1, &w, &h);
+        int digitsRight = xStartTemp + (int)w - tempSize - 1;
+        int degreeRight = xStartTemp + (int)w + degreeGap + 12 - 1;
+        int yTempBottom = yMiddleStart + (middleHeight - (int)h) / 2 + (int)h - 1;
+        bool hitsIcon = degreeRight >= xIcon - fitGap;
+        bool hitsDesc = yTempBottom >= yDesc && digitsRight >= xDesc - fitGap;
+        if (hitsIcon || hitsDesc) {
+            tempSize = 2;
+            display.setTextSize(tempSize);
+            display.getTextBounds(tempValueStr.c_str(), 0, 0, &x1, &y1, &w, &h);
+        }
+
+        int yTemp = yMiddleStart + ((middleHeight - h) / 2);
+        display.setCursor(xStartTemp, yTemp);
+        display.print(tempValueStr);
+        display.setTextSize(1);
+
+        int xDegree = xStartTemp + w + degreeGap;
+        if (tempSize == 3) display.drawBitmap(xDegree, yTemp, degree_icon, 12, 12, SSD1306_WHITE);
+        else display.drawBitmap(xDegree, yTemp, degree_icon_medium, 8, 8, SSD1306_WHITE);
+
         int yFooter = 56;
         int count = weatherKeyCount > 3 ? 3 : weatherKeyCount;
         drawWeatherRow(count, yFooter);
@@ -639,28 +652,41 @@ void drawWeatherScreen(const Config& config, const WeatherData& data, const Stri
         int numberX = 3;
         int topY = 3;
 
+        int iconSize = 24;
+
         display.setTextSize(3);
         String tempValueStr = valid ? (config.round_temps ? String((int)round(displayTemp)) : String(displayTemp, 1)) : "--";
         display.getTextBounds(tempValueStr.c_str(), 0, 0, &x1, &y1, &w, &h);
-        display.setCursor(numberX, topY);
-        display.print(tempValueStr);
-
-        int degreeSize = 12;
-        display.drawBitmap(numberX + (int)w + 2, topY, degree_icon, degreeSize, degreeSize, SSD1306_WHITE);
-
         int numberW = (int)w;
-        int iconSize = 24;
-        int iconY = topY + h + 5;
-        int iconX = numberX + (numberW - iconSize) / 2;
-        const unsigned char* iconBitmap = valid ? getWeatherBitmap(data.weather_code, data.is_day) : icon_cloud;
-        display.drawBitmap(iconX, iconY, iconBitmap, iconSize, iconSize, SSD1306_WHITE);
+        int numberH = (int)h;
 
         display.setTextSize(1);
         display.setFont(&Picopixel);
         String desc = valid ? getWeatherDescription(data.weather_code) : "No Data";
         desc.toUpperCase();
-        display.getTextBounds(desc.c_str(), 0, 0, &x1, &y1, &w, &h);
-        display.setCursor(numberX + (numberW - (int)w) / 2, iconY + iconSize + 2 - y1);
+        int16_t descX1, descY1;
+        uint16_t descW, descH;
+        display.getTextBounds(desc.c_str(), 0, 0, &descX1, &descY1, &descW, &descH);
+        display.setFont();
+
+        int columnW = max(numberW, max(iconSize, (int)descW));
+        int numberLeft = numberX + (columnW - numberW) / 2;
+
+        display.setTextSize(3);
+        display.setCursor(numberLeft, topY);
+        display.print(tempValueStr);
+
+        int degreeSize = 12;
+        display.drawBitmap(numberLeft + numberW + 2, topY, degree_icon, degreeSize, degreeSize, SSD1306_WHITE);
+
+        int iconY = topY + numberH + 5;
+        int iconX = numberX + (columnW - iconSize) / 2;
+        const unsigned char* iconBitmap = valid ? getWeatherBitmap(data.weather_code, data.is_day) : icon_cloud;
+        display.drawBitmap(iconX, iconY, iconBitmap, iconSize, iconSize, SSD1306_WHITE);
+
+        display.setTextSize(1);
+        display.setFont(&Picopixel);
+        display.setCursor(numberX + (columnW - (int)descW) / 2 - descX1, iconY + iconSize + 2 - descY1);
         display.print(desc);
         display.setFont();
 
@@ -679,7 +705,7 @@ void drawAQIScreen(const Config& config, const AirQualityData& data, const Strin
     int16_t x1, y1;
     uint16_t w, h;
 
-    bool valid = (data.aqi != -1);
+    bool valid = data.isValid();
 
     bool showHeader = config.aqi_show_header;
 
@@ -848,33 +874,45 @@ void drawAQIScreen(const Config& config, const AirQualityData& data, const Strin
         int numberX = 3;
         int topY = 3;
 
+        int iconSize = 24;
         String aqiStr = valid ? String(data.aqi) : "--";
 
         display.setTextSize(3);
         display.getTextBounds(aqiStr.c_str(), 0, 0, &x1, &y1, &w, &h);
-        display.setCursor(numberX, topY);
-        display.print(aqiStr);
-
-        display.setTextSize(1);
-        int xLabel = numberX + (int)w + 4;
-        display.setCursor(xLabel, topY);
-        display.print(config.aqi_type);
-        display.setCursor(xLabel, topY + 9);
-        display.print("AQI");
-
         int numberW = (int)w;
-        int iconSize = 24;
-        int iconY = topY + h + 5;
-        int iconX = numberX + (numberW - iconSize) / 2;
-        const unsigned char* aqiIcon = valid ? getAQIBitmap(data.aqi, config.aqi_type == "EU") : icon_neutral;
-        display.drawBitmap(iconX, iconY, aqiIcon, iconSize, iconSize, SSD1306_WHITE);
+        int numberH = (int)h;
 
         display.setTextSize(1);
         display.setFont(&Picopixel);
         String desc = valid ? data.status : "No Data";
         desc.toUpperCase();
-        display.getTextBounds(desc.c_str(), 0, 0, &x1, &y1, &w, &h);
-        display.setCursor(numberX + (numberW - (int)w) / 2, iconY + iconSize + 2 - y1);
+        int16_t descX1, descY1;
+        uint16_t descW, descH;
+        display.getTextBounds(desc.c_str(), 0, 0, &descX1, &descY1, &descW, &descH);
+        display.setFont();
+
+        int columnW = max(numberW, max(iconSize, (int)descW));
+        int numberLeft = numberX + (columnW - numberW) / 2;
+
+        display.setTextSize(3);
+        display.setCursor(numberLeft, topY);
+        display.print(aqiStr);
+
+        display.setTextSize(1);
+        int xLabel = numberLeft + numberW + 4;
+        display.setCursor(xLabel, topY);
+        display.print(config.aqi_type);
+        display.setCursor(xLabel, topY + 9);
+        display.print("AQI");
+
+        int iconY = topY + numberH + 5;
+        int iconX = numberX + (columnW - iconSize) / 2;
+        const unsigned char* aqiIcon = valid ? getAQIBitmap(data.aqi, config.aqi_type == "EU") : icon_neutral;
+        display.drawBitmap(iconX, iconY, aqiIcon, iconSize, iconSize, SSD1306_WHITE);
+
+        display.setTextSize(1);
+        display.setFont(&Picopixel);
+        display.setCursor(numberX + (columnW - (int)descW) / 2 - descX1, iconY + iconSize + 2 - descY1);
         display.print(desc);
         display.setFont();
 
@@ -883,7 +921,7 @@ void drawAQIScreen(const Config& config, const AirQualityData& data, const Strin
 }
 
 void drawDaylightScreen(const Config& config, const DaylightData& data) {
-    if (data.sunrise_mins == -1) {
+    if (!data.isValid()) {
         drawInfoScreen(icon_error, "No Daylight Data");
         return;
     }
@@ -977,7 +1015,7 @@ void drawDaylightScreen(const Config& config, const DaylightData& data) {
 }
 
 void drawMoonScreen(const Config& config, const MoonData& data) {
-    if (data.fracillum == -1) {
+    if (!data.isValid()) {
         drawInfoScreen(icon_error, "No Moon Data");
         return;
     }
@@ -1053,7 +1091,7 @@ void drawIssScreen(const Config& config, const IssData& data) {
     static long trackStartTs = 0;
     static long trackEndTs = 0;
 
-    if (!isIssValid(data)) {
+    if (!data.isValid()) {
         trackCount = 0;
         drawInfoScreen(icon_error, "No ISS Data");
         return;
@@ -1222,7 +1260,7 @@ void drawIssScreen(const Config& config, const IssData& data) {
 }
 
 void drawPopulationScreen(const Config& config, const PopulationData& data) {
-    if (data.world_pop_base == -1 && data.country_pop_base == -1) {
+    if (!data.isValid()) {
         drawInfoScreen(icon_error, "No Populace Data");
         return;
     }
@@ -1346,7 +1384,7 @@ void drawPopulationScreen(const Config& config, const PopulationData& data) {
 }
 
 void drawCryptoScreen(const Config& config, const CryptoData& data) {
-    if (!data.updated) {
+    if (!data.isValid()) {
         drawInfoScreen(icon_error, "No Crypto Data");
         return;
     }
@@ -1387,7 +1425,7 @@ void drawCryptoScreen(const Config& config, const CryptoData& data) {
 }
 
 void drawCurrencyScreen(const Config& config, const CurrencyData& data, int multiplier) {
-    if (!data.updated) {
+    if (!data.isValid()) {
         drawInfoScreen(icon_error, "No Currency Data");
         return;
     }
@@ -1443,7 +1481,7 @@ void drawCurrencyScreen(const Config& config, const CurrencyData& data, int mult
 }
 
 void drawStockScreen(const Config& config, const StockData& data) {
-    if (!data.updated) {
+    if (!data.isValid()) {
         drawInfoScreen(icon_error, "No Stock Data");
         return;
     }
@@ -1803,6 +1841,11 @@ void drawBambuScreen(const BambuData& data) {
 }
 
 void drawFlightScreen(const Config& config, const FlightData& data) {
+    if (!data.isValid()) {
+        drawInfoScreen(icon_error, "No Flight Data");
+        return;
+    }
+
     const float kmPerNauticalMile = 1.852f;
 
     auto formatAltitude = [&](float altitudeFt) -> String {
@@ -2301,7 +2344,7 @@ bool isScreenEnabled(const AppState& state, int screenIndex) {
         case SCREEN_FLIGHT: {
             if (!config.show_flight) return false;
             if (config.hide_empty_flight) {
-                bool isInvalid = (config.flight_mode == "closest") ? (state.flight.closest.callsign.length() == 0) : (state.flight.aircraft_count == 0);
+                bool isInvalid = !state.flight.isValid() || ((config.flight_mode == "closest") ? (state.flight.closest.callsign.length() == 0) : (state.flight.aircraft_count == 0));
                 if (isInvalid) return false;
             }
             return true;

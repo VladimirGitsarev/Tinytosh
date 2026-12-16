@@ -11,6 +11,8 @@ public:
   bool fetchMoon(const Config& config, MoonData& data);
 
 private:
+  static constexpr const char* TAG = "MoonService";
+
   static constexpr const char* MOON_API_BASE = "https://aa.usno.navy.mil/api/rstt/oneday";
 };
 

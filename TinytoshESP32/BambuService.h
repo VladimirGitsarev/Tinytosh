@@ -13,6 +13,8 @@ public:
     void loop();
 
 private:
+    static constexpr const char* TAG = "BambuService";
+
     static const int BAMBU_MQTT_PORT = 8883;
     static const int BAMBU_BUFFER_SIZE = 8192;
     static const int BAMBU_TLS_TIMEOUT_SEC = 5;

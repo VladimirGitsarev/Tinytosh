@@ -1,30 +1,13 @@
 #include "IssService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
+
+#include "HttpService.h"
+#include "LogService.h"
 
 IssService::IssService() {}
 
 bool IssService::fetchPosition(const String& units, IssData& sample) {
-  HTTPClient http;
-  String url = String(ISS_API_URL) + "?units=" + units;
-  Serial.println("IssService: Fetching ISS position -> " + url);
-
-  http.setReuse(false);
-  http.begin(url);
-  http.setConnectTimeout(5000);
-  http.setTimeout(5000);
-
-  int httpCode = http.GET();
-  if (httpCode != HTTP_CODE_OK) {
-    Serial.printf("IssService: HTTP GET failed, code: %d\n", httpCode);
-    http.end();
-    return false;
-  }
-
-  String payload = http.getString();
-  http.end();
-
   DynamicJsonDocument filter(128);
   filter["latitude"] = true;
   filter["longitude"] = true;
@@ -33,10 +16,15 @@ bool IssService::fetchPosition(const String& units, IssData& sample) {
   filter["visibility"] = true;
   filter["timestamp"] = true;
 
+  HttpRequest request(String(ISS_API_URL) + "?units=" + units);
+  request.filter = &filter;
+  request.timeoutMs = HTTP_TIMEOUT_MS;
+
   DynamicJsonDocument doc(512);
-  DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
-  if (error || !doc.containsKey("latitude")) {
-    Serial.printf("IssService: JSON parsing failed: %s\n", error ? error.c_str() : "no position");
+  if (!HttpService::getJson(TAG, request, doc)) return false;
+
+  if (!doc.containsKey("latitude")) {
+    LogService::failed(TAG, "response missing 'latitude'");
     return false;
   }
 
@@ -58,62 +46,52 @@ bool IssService::fetchIss(const Config& config, IssData& data, bool resolveDirec
   if (!fetchPosition(units, fresh)) return false;
 
   long sampleGap = fresh.timestamp - data.timestamp;
-  if (isValid(data) && sampleGap > 0 && sampleGap <= MAX_DIRECTION_SAMPLE_GAP_SEC) {
+  if (data.isValid() && sampleGap > 0 && sampleGap <= MAX_DIRECTION_SAMPLE_GAP_SEC) {
     fresh.prev_latitude = data.latitude;
     fresh.prev_timestamp = data.timestamp;
   } else if (resolveDirection) {
-    Serial.println("IssService: No recent previous sample, fetching a second position to determine direction...");
+    LogService::info(TAG, "No recent previous sample, fetching a second position to determine direction");
     IssData first = fresh;
     for (int attempt = 0; attempt < DIRECTION_FETCH_ATTEMPTS; attempt++) {
       if (!fetchPosition(units, fresh)) break;
       if (fresh.timestamp > first.timestamp) break;
-      Serial.println("IssService: Second sample has the same timestamp, retrying in 1s...");
+      LogService::info(TAG, "Second sample has the same timestamp, retrying in 1 s");
       delay(1000);
     }
 
     if (fresh.timestamp > first.timestamp) {
       fresh.prev_latitude = first.latitude;
       fresh.prev_timestamp = first.timestamp;
-      Serial.printf("IssService: Direction resolved, heading %s (%.4f -> %.4f over %lds)\n",
+      LogService::info(TAG, "Direction resolved, heading %s (%.4f -> %.4f over %ld s)",
                     fresh.latitude >= first.latitude ? "north" : "south", first.latitude, fresh.latitude, fresh.timestamp - first.timestamp);
     } else {
       fresh = first;
       fresh.prev_latitude = NAN;
-      Serial.println("IssService: Couldn't determine direction, orbit line will appear after the next sync.");
+      LogService::info(TAG, "Couldn't determine direction, orbit line will appear after the next sync");
     }
   } else {
     fresh.prev_latitude = NAN;
   }
 
-  String coordsUrl = String(COORDINATES_API_URL) + String(fresh.latitude, 4) + "," + String(fresh.longitude, 4);
-  Serial.println("IssService: Fetching country below -> " + coordsUrl);
+  DynamicJsonDocument coordsFilter(64);
+  coordsFilter["country_code"] = true;
 
-  HTTPClient coordsHttp;
-  coordsHttp.setReuse(false);
-  coordsHttp.begin(coordsUrl);
-  coordsHttp.setConnectTimeout(5000);
-  coordsHttp.setTimeout(5000);
+  HttpRequest coordsRequest(String(COORDINATES_API_URL) + String(fresh.latitude, 4) + "," + String(fresh.longitude, 4));
+  coordsRequest.filter = &coordsFilter;
+  coordsRequest.timeoutMs = HTTP_TIMEOUT_MS;
 
-  int coordsCode = coordsHttp.GET();
-  if (coordsCode == HTTP_CODE_OK) {
-    String coordsPayload = coordsHttp.getString();
-    DynamicJsonDocument coordsFilter(64);
-    coordsFilter["country_code"] = true;
-
-    DynamicJsonDocument coordsDoc(128);
-    if (!deserializeJson(coordsDoc, coordsPayload, DeserializationOption::Filter(coordsFilter))) {
-      fresh.country_code = coordsDoc["country_code"].as<String>();
-    }
+  DynamicJsonDocument coordsDoc(128);
+  if (HttpService::getJson(TAG, coordsRequest, coordsDoc)) {
+    fresh.country_code = coordsDoc["country_code"].as<String>();
   } else {
-    Serial.printf("IssService: Country lookup failed, code: %d\n", coordsCode);
+    LogService::info(TAG, "Country lookup failed, showing the position without a country");
   }
-  coordsHttp.end();
 
   fresh.fetched_at_ms = millis();
   data = fresh;
 
-  Serial.printf("IssService: Success! Lat: %.2f, Lon: %.2f, Alt: %.0f, Vel: %.0f (%s), Over: %s\n",
-                data.latitude, data.longitude, data.altitude, data.velocity, units.c_str(), getLocationName(data).c_str());
+  LogService::ok(TAG, "Lat: %.2f, Lon: %.2f, Alt: %.0f, Vel: %.0f (%s), Over: %s",
+                 data.latitude, data.longitude, data.altitude, data.velocity, units.c_str(), getLocationName(data).c_str());
   return true;
 }
 

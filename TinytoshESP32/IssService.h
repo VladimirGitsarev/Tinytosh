@@ -30,9 +30,10 @@ public:
   // Country name for the ISS ground position, or a rough ocean/sea name when over water
   static String getLocationName(const IssData& data);
 
-  static bool isValid(const IssData& data) { return !isnan(data.latitude); }
-
 private:
+  static constexpr const char* TAG = "IssService";
+  static const int HTTP_TIMEOUT_MS = 15000;
+
   static constexpr const char* ISS_API_URL = "https://api.wheretheiss.at/v1/satellites/25544";
   static constexpr const char* COORDINATES_API_URL = "https://api.wheretheiss.at/v1/coordinates/";
 

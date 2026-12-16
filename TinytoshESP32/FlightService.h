@@ -10,7 +10,9 @@ public:
     bool fetchFlights(const Config& config, FlightData& data);
 
 private:
-    static constexpr const char* ADSBLOL_BASE_URL = "https://api.adsb.lol/v2";
+    static constexpr const char* TAG = "FlightService";
+
+    static constexpr const char* ADSBFI_BASE_URL = "https://opendata.adsb.fi/api/v3";
     static constexpr const char* ADSBLOL_ROUTE_URL = "https://api.adsb.lol/api/0/routeset";
     static constexpr const char* ADSBDB_AIRCRAFT_URL = "https://api.adsbdb.com/v0/aircraft/";
 

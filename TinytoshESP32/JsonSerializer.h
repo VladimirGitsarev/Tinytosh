@@ -12,6 +12,7 @@ public:
 
 private:
     static void populateConfigDoc(const Config& config, JsonObject configObj);
+    static void populateSyncEntry(const FetchTracker& liveTracker, bool keepsLastData, JsonObject entry);
 };
 
 #endif
